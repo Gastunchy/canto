@@ -1,0 +1,16 @@
+server {
+    listen ${PORT};
+    listen [::]:${PORT};
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "microphone=(self)" always;
+    add_header Cache-Control "no-cache" always;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

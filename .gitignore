@@ -1,0 +1,20 @@
+# Solo se publica la app web y su configuracion de despliegue.
+# Curso, audio, practicas y entorno local quedan fuera del repo publico.
+Curso/
+.venv-audio/
+practica/
+referencia/
+descargas/
+dj-test/
+DJ-test/
+ai-music-pipeline/
+tools/
+.opencode/
+Informacion util/
+*.wav
+*.mp3
+*.mp4
+*.docx
+GUIA_PRACTICA.wav
+MEMORIA.md
+AGENTS.md
