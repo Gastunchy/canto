@@ -1,5 +1,7 @@
 .git
-Curso
+Curso/*
+!Curso/*.pdf
+.release-assets
 .venv-audio
 practica
 referencia

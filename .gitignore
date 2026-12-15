@@ -1,6 +1,8 @@
 # Solo se publica la app web y su configuracion de despliegue.
-# Curso, audio, practicas y entorno local quedan fuera del repo publico.
-Curso/
+# Curso: solo se publican los PDFs de apoyo; los videos viven en GitHub Releases.
+.release-assets/
+Curso/*
+!Curso/*.pdf
 .venv-audio/
 practica/
 referencia/
