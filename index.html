@@ -574,6 +574,7 @@ function permiso(){
       $('estadoMic').textContent='Mic no disponible: modo demo (carga manual).';
       ['btnSost','btnGrave','btnAgudo'].forEach(i=>{if($(i))$(i).disabled=true;});
       if($('btnGuardar'))$('btnGuardar').disabled=false;
+      if($('btnPrac'))$('btnPrac').disabled=false;
     }
   })().finally(()=>{permisoP=null;});
   return permisoP;
@@ -653,7 +654,7 @@ function renderTargetSel(){
   updateTargetUI();
 }
 function currentTarget(){const s=$('targetSel');return s&&s.value?+s.value:(pract?pract.target:60);}
-function updateTargetUI(){const t=currentTarget();if($('pracTarget'))$('pracTarget').textContent=midiToNota(t);pintarPiano();}
+function updateTargetUI(){const t=currentTarget();if($('pracTarget'))$('pracTarget').textContent=midiToNota(t);pintarPiano();if(!pract||!pract.active)drawPracChart();}
 function ensureCtx(){if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();return actx;}
 // piano real: muestras Salamander Grand Piano (CC-BY, ver audio/piano/CREDITOS.txt)
 const PIANO_MUESTRAS=[[39,'Ds2'],[42,'Fs2'],[45,'A2'],[48,'C3'],[51,'Ds3'],[54,'Fs3'],[57,'A3'],[60,'C4'],[63,'Ds4'],[66,'Fs4'],[69,'A4'],[72,'C5']];
@@ -744,8 +745,11 @@ function stopPlayback(){
   a.hidden=true;a.removeAttribute('src');try{a.load();}catch(e){}
   if(recUrl){URL.revokeObjectURL(recUrl);recUrl=null;}
 }
-function startPract(){
-  if(!escuchando||modoDemo){$('pracRes').innerHTML='<div class="err">Primero dale permiso de mic (arriba).</div>';return;}
+async function startPract(){
+  if(!escuchando||modoDemo){
+    await permiso();
+    if(!escuchando||modoDemo){$('pracRes').innerHTML='<div class="err">Primero dale permiso de mic (arriba).</div>';return;}
+  }
   let secs=Math.max(3,Math.min(60,parseInt($('pracSecs').value)||10));$('pracSecs').value=secs;
   stopPlayback();
   pract={target:currentTarget(),samples:[],startAt:performance.now(),endAt:performance.now()+secs*1000,secs,active:true,drawN:0};
@@ -781,14 +785,10 @@ function drawPracChart(){
   const cv=$('pracChart');if(!cv)return;
   const c=cv.getContext('2d'),W=cv.width,H=cv.height;
   c.clearRect(0,0,W,H);
-  if(!pract){
-    c.fillStyle='#627083';c.font='12px "IBM Plex Mono",monospace';c.textAlign='center';
-    c.fillText('Elegí la nota y grabá para ver tu traza contra el objetivo',W/2,H/2);
-    c.textAlign='left';return;
-  }
+  const vista=pract||{target:currentTarget(),samples:[],secs:Math.max(3,Math.min(60,parseInt($('pracSecs')&&$('pracSecs').value)||10)),active:false};
   const L=34,R=W-12,T=14,B=H-18;
   const Y=v=>T+(Math.max(-100,Math.min(100,v))+100)/200*(B-T);
-  const D=pract.secs||10;
+  const D=vista.secs||10;
   const X=t=>L+Math.max(0,Math.min(D,t))/D*(R-L);
   // bandas de tolerancia
   c.fillStyle='rgba(34,92,73,.10)';c.fillRect(L,Y(25),R-L,Y(-25)-Y(25));
@@ -804,26 +804,27 @@ function drawPracChart(){
   for(let t=0;t<=D+0.001;t+=step){c.fillText(t+'s',X(t),B+14);}
   c.textAlign='left';
   c.fillStyle='#14243a';c.font='11px "IBM Plex Mono",monospace';
-  c.fillText('Objetivo '+midiToNota(pract.target),L+8,T+13);
+  c.fillText('Objetivo '+midiToNota(vista.target),L+8,T+13);
   // traza
-  const s=pract.samples;
+  const s=vista.samples||[];
   if(s.length){
-    if(pract.active){
-      const now=(performance.now()-pract.startAt)/1000;
+    if(vista.active){
+      const now=(performance.now()-vista.startAt)/1000;
       c.strokeStyle='rgba(18,38,63,.35)';c.beginPath();c.moveTo(X(now),T);c.lineTo(X(now),B);c.stroke();
     }
     c.lineWidth=2.25;
     for(let i=1;i<s.length;i++){
-      const c1=(s[i-1].m-pract.target)*100,c2=(s[i].m-pract.target)*100;
+      const c1=(s[i-1].m-vista.target)*100,c2=(s[i].m-vista.target)*100;
       c.strokeStyle=Math.abs(c2)<=25?'#2f6b4f':Math.abs(c2)<=50?'#8a5a0b':'#1b3a64';
       c.beginPath();c.moveTo(X(s[i-1].t),Y(c1));c.lineTo(X(s[i].t),Y(c2));c.stroke();
     }
-    const last=s[s.length-1],lc=(last.m-pract.target)*100;
-    if(pract.active){c.fillStyle=Math.abs(lc)<=25?'#2f6b4f':Math.abs(lc)<=50?'#8a5a0b':'#1b3a64';c.beginPath();c.arc(X(last.t),Y(lc),3.5,0,7);c.fill();}
-    if(!pract.active){c.textAlign='right';c.fillStyle='#627083';c.fillText(s.length+' muestras',R-6,B-4);}
+    const last=s[s.length-1],lc=(last.m-vista.target)*100;
+    if(vista.active){c.fillStyle=Math.abs(lc)<=25?'#2f6b4f':Math.abs(lc)<=50?'#8a5a0b':'#1b3a64';c.beginPath();c.arc(X(last.t),Y(lc),3.5,0,7);c.fill();}
+    if(!vista.active){c.textAlign='right';c.fillStyle='#627083';c.fillText(s.length+' muestras',R-6,B-4);}
   }else{
     c.fillStyle='#627083';c.font='12px "IBM Plex Mono",monospace';c.textAlign='center';
-    c.fillText(pract.active?'Esperando voz…':'Sin muestras',(L+R)/2,(T+B)/2);
+    const msg=!pract?'Elegí la nota y grabá para ver tu traza contra el objetivo':(pract.active?'Esperando voz…':'Sin muestras');
+    c.fillText(msg,(L+R)/2,(T+B)/2);
   }
   c.textAlign='left';
 }
@@ -941,6 +942,8 @@ function pintarAuth(){
       slot.innerHTML='<span class="auth-user">'+(usuario.picture?'<img src="'+esc(usuario.picture)+'" alt="" referrerpolicy="no-referrer">':'')+'<span class="auth-name">'+esc(usuario.name||usuario.email||'')+'</span><button class="auth-out" id="btnSalir" type="button">Salir</button></span>';
       const b=$('btnSalir');if(b)b.onclick=salirGoogle;
     }
+    if(!escuchando)permiso();
+    if($('btnPrac'))$('btnPrac').disabled=false;
   }else{
     document.body.classList.remove('auth-pendiente');
     document.body.classList.add('no-auth');
@@ -975,6 +978,8 @@ async function onGoogleCredential(resp){
 async function salirGoogle(){
   try{await apiReq('/api/auth/logout',{method:'POST'});}catch(e){}
   usuario=null;
+  try{if(mediaStream){mediaStream.getTracks().forEach(t=>t.stop());mediaStream=null;}}catch(e){}
+  escuchando=false;modoDemo=false;
   try{if(window.google&&google.accounts&&google.accounts.id)google.accounts.id.disableAutoSelect();}catch(e){}
   googleIntentos=0;
   gateMsg('Iniciá sesión para volver a entrar.',false);
@@ -1132,7 +1137,7 @@ $('btnEjemplo').onclick=playExample;
 $('btnPrac').onclick=startPract;
 $('btnPracStop').onclick=stopPract;
 document.querySelectorAll('#practica [data-sec]').forEach(b=>b.onclick=()=>{$('pracSecs').value=b.dataset.sec;});
-renderTargetSel();renderPiano();renderCurso();renderHist();renderHistPrac();drawPracChart();precargarPiano();cargarAuth();permiso();
+renderTargetSel();renderPiano();renderCurso();renderHist();renderHistPrac();drawPracChart();precargarPiano();cargarAuth();
 </script>
 <script>
 (function(){
