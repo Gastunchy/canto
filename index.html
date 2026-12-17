@@ -49,6 +49,20 @@ code{font-family:var(--mono);font-size:.88em;background:var(--paper-2);border:1p
 .auth-name{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .auth-out{font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;background:transparent;border:0;color:var(--ink-3);cursor:pointer;padding:4px 6px;border-radius:6px}
 .auth-out:hover{color:var(--accent-ink);background:var(--accent-soft)}
+.auth-gate{display:none;min-height:100dvh;align-items:center;justify-content:center;padding:32px 20px}
+body.auth-pendiente .auth-gate,body.no-auth .auth-gate{display:flex}
+body.auth-pendiente .masthead,body.auth-pendiente .page,body.auth-pendiente .tabbar,body.auth-pendiente .colophon,
+body.no-auth .masthead,body.no-auth .page,body.no-auth .tabbar,body.no-auth .colophon{display:none!important}
+.auth-card{width:min(540px,100%);background:var(--surface);border:1px solid var(--line);border-radius:26px;padding:40px 36px;box-shadow:0 24px 60px -34px rgba(18,38,63,.45)}
+.auth-card .brand{margin-bottom:28px}
+.auth-card .kicker{margin-bottom:14px}
+.auth-card h1{font-size:clamp(34px,6vw,54px);margin-bottom:14px}
+.auth-card .lede{font-size:15.5px;margin-bottom:24px}
+.auth-google{min-height:44px;display:flex;align-items:center}
+.auth-msg{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:16px 0 0;min-height:16px}
+.auth-msg.err{color:var(--amber)}
+#authRetry{margin-top:14px}
+@media(max-width:560px){.auth-card{padding:28px 20px;border-radius:22px}}
 
 /* page + hero */
 .page{max-width:var(--maxw);margin:0 auto;padding:0 24px 64px}
@@ -290,8 +304,19 @@ h1{font-size:clamp(38px,11vw,52px)}
 </style>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
-<body>
+<body class="auth-pendiente">
 <a class="skip-link" href="#main">Saltar al contenido</a>
+<section class="auth-gate" id="authGate" aria-labelledby="authGateTitle">
+<div class="auth-card">
+<a class="brand" href="#inicio">Canto <em>PRO</em></a>
+<p class="kicker">Cuaderno de voz · acceso privado</p>
+<h1 id="authGateTitle">Entrá para ver tu <span class="accent">cuaderno</span>.</h1>
+<p class="lede">Iniciá sesión con Google para ver tu rango, tus prácticas y tu evolución. El audio no se sube; solo se sincroniza tu historial.</p>
+<div class="auth-google" id="gateGoogle"></div>
+<p class="auth-msg" id="authMsg" role="status" aria-live="polite">Verificando sesión…</p>
+<button class="btn btn-sec" id="authRetry" type="button" hidden>Reintentar</button>
+</div>
+</section>
 <header class="masthead">
 <div class="masthead-inner">
 <a class="brand" href="#inicio" data-route="inicio">Canto <em>PRO</em></a>
@@ -869,7 +894,18 @@ const CURSO=[
 ];
 function renderCurso(){$('curso').innerHTML=CURSO.map(([t,vs])=>'<div class="col"><div class="mod"><b>'+t+'</b>'+vs.map(v=>'<div><small>'+v.split('/').pop().replace(/\.mp4$/,'').replace(/-/g,' ')+'</small><br><video controls preload="none" src="'+encodeURI(v)+'"></video></div>').join('')+'</div></div>').join('');}
 // seguimiento PRO + sincronización MongoDB
-const K='canto.mediciones.v1',KP='canto.practicas.v1';
+const K_BASE='canto.mediciones.v1',KP_BASE='canto.practicas.v1';
+let K=K_BASE,KP=KP_BASE;
+function usarClavesUsuario(){
+  if(usuario&&usuario.id){
+    const kU=K_BASE+'.'+usuario.id,kpU=KP_BASE+'.'+usuario.id;
+    try{
+      if(localStorage.getItem(kU)===null&&localStorage.getItem(K_BASE)!==null){localStorage.setItem(kU,localStorage.getItem(K_BASE));localStorage.removeItem(K_BASE);}
+      if(localStorage.getItem(kpU)===null&&localStorage.getItem(KP_BASE)!==null){localStorage.setItem(kpU,localStorage.getItem(KP_BASE));localStorage.removeItem(KP_BASE);}
+    }catch(e){}
+    K=kU;KP=kpU;
+  }else{K=K_BASE;KP=KP_BASE;}
+}
 function leerLocal(k){try{const v=JSON.parse(localStorage.getItem(k)||'[]');return Array.isArray(v)?v:[];}catch(e){return[];}}
 function cargar(){return leerLocal(K);}
 function cargarPrac(){return leerLocal(KP);}
@@ -891,15 +927,30 @@ async function apiReq(ruta,opts){
     return await r.json();
   }finally{clearTimeout(t);}
 }
+function gateMsg(txt,err){
+  const m=$('authMsg');if(!m)return;
+  m.textContent=txt||'';m.classList.toggle('err',!!err);
+  const r=$('authRetry');if(r)r.hidden=!err;
+}
 function pintarAuth(){
-  const slot=$('authSlot');if(!slot)return;
+  usarClavesUsuario();
+  const slot=$('authSlot');
   if(usuario){
-    slot.innerHTML='<span class="auth-user">'+(usuario.picture?'<img src="'+esc(usuario.picture)+'" alt="" referrerpolicy="no-referrer">':'')+'<span class="auth-name">'+esc(usuario.name||usuario.email||'')+'</span><button class="auth-out" id="btnSalir" type="button">Salir</button></span>';
-    const b=$('btnSalir');if(b)b.onclick=salirGoogle;
-  }else renderGoogle();
+    document.body.classList.remove('auth-pendiente','no-auth');
+    if(slot){
+      slot.innerHTML='<span class="auth-user">'+(usuario.picture?'<img src="'+esc(usuario.picture)+'" alt="" referrerpolicy="no-referrer">':'')+'<span class="auth-name">'+esc(usuario.name||usuario.email||'')+'</span><button class="auth-out" id="btnSalir" type="button">Salir</button></span>';
+      const b=$('btnSalir');if(b)b.onclick=salirGoogle;
+    }
+  }else{
+    document.body.classList.remove('auth-pendiente');
+    document.body.classList.add('no-auth');
+    if(slot)slot.innerHTML='';
+    renderGoogle();
+  }
 }
 function renderGoogle(){
-  const slot=$('authSlot');if(!slot)return;
+  const slot=usuario?$('authSlot'):$('gateGoogle');
+  if(!slot)return;
   if(!googleClientId){slot.innerHTML='';return;}
   if(!(window.google&&google.accounts&&google.accounts.id)){
     if(googleIntentos++<40)setTimeout(renderGoogle,300);
@@ -908,7 +959,7 @@ function renderGoogle(){
   slot.innerHTML='';
   try{
     google.accounts.id.initialize({client_id:googleClientId,callback:onGoogleCredential,ux_mode:'popup',cancel_on_tap_outside:true});
-    google.accounts.id.renderButton(slot,{theme:'outline',size:'large',shape:'pill',text:'signin_with',locale:'es'});
+    google.accounts.id.renderButton(slot,{theme:'outline',size:'large',shape:'pill',text:'signin_with',locale:'es',width:240});
   }catch(e){}
 }
 async function onGoogleCredential(resp){
@@ -918,25 +969,40 @@ async function onGoogleCredential(resp){
     usuario=r.user||null;googleIntentos=0;pintarAuth();
     await syncRemoto();
   }catch(e){
-    syncEstado(e&&e.message==='HTTP 503'?'Google login no está configurado en el servidor.':'No se pudo iniciar sesión con Google.',false);
+    gateMsg(e&&e.message==='HTTP 503'?'Google login no está configurado en el servidor.':'No se pudo iniciar sesión con Google.',true);
   }
 }
 async function salirGoogle(){
   try{await apiReq('/api/auth/logout',{method:'POST'});}catch(e){}
   usuario=null;
   try{if(window.google&&google.accounts&&google.accounts.id)google.accounts.id.disableAutoSelect();}catch(e){}
-  googleIntentos=0;pintarAuth();
-  await syncRemoto();
+  googleIntentos=0;
+  gateMsg('Iniciá sesión para volver a entrar.',false);
+  pintarAuth();
 }
 async function cargarAuth(){
+  document.body.classList.add('auth-pendiente');
+  document.body.classList.remove('no-auth');
+  gateMsg('Verificando sesión…',false);
+  let errorConexion=false;
   try{
     const cfg=await apiReq('/api/config');
     googleClientId=cfg&&cfg.googleClientId||null;
     const me=await apiReq('/api/auth/me');
     usuario=me&&me.user||null;
-  }catch(e){usuario=null;}
+  }catch(e){
+    usuario=null;errorConexion=true;
+  }
   pintarAuth();
-  await syncRemoto();
+  if(usuario){
+    await syncRemoto();
+  }else if(errorConexion){
+    gateMsg('No se pudo conectar con el servidor. Revisá tu conexión y reintentá.',true);
+  }else if(!googleClientId){
+    gateMsg('Google login no está configurado en el servidor.',true);
+  }else{
+    gateMsg('Ingresá con tu cuenta de Google para continuar.',false);
+  }
 }
 function guardar(m){
   const a=cargar();
@@ -1060,6 +1126,7 @@ $('btnExport').onclick=()=>{const b=new Blob([localStorage.getItem(K)||'[]'],{ty
 $('btnImport').onclick=()=>$('fileImport').click();
 $('fileImport').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const arr=JSON.parse(r.result);const cur=cargar();localStorage.setItem(K,JSON.stringify(cur.concat(arr)));renderHist();syncRemoto();}catch{alert('JSON inválido');}};r.readAsText(f);};
 $('targetSel').onchange=updateTargetUI;
+const authRetry=$('authRetry');if(authRetry)authRetry.onclick=cargarAuth;
 document.querySelectorAll('.piano').forEach(p=>p.addEventListener('click',e=>{if(pract&&pract.active)return;const k=e.target.closest('.key');if(!k)return;const m=+k.dataset.m;$('targetSel').value=m;updateTargetUI();if(!toma)tocarPiano(m,{dur:1.8});}));
 $('btnEjemplo').onclick=playExample;
 $('btnPrac').onclick=startPract;
