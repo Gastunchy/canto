@@ -226,6 +226,8 @@ select:focus,input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .prac-guia.ok b{color:var(--green)}
 .prac-guia.warn{color:var(--amber);border-color:rgba(138,90,11,.35);background:var(--amber-soft)}
 .prac-guia.warn b{color:var(--amber)}
+.prac-guia.clip{color:var(--red);border-color:rgba(169,53,35,.35);background:var(--red-soft)}
+.prac-guia.clip b{color:var(--red)}
 #pracRes{margin-top:12px}
 #pracChart,#chart{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:14px;background:var(--surface);margin-top:14px}
 
@@ -548,6 +550,7 @@ function notaToMidi(s){const m=s.trim().match(/^([A-G]#?)(-?\d)$/);if(!m)return 
 const $=id=>document.getElementById(id);
 // pitch
 let actx,analyser,buf,sr,ruidoFloor=0.01,modoDemo=false,escuchando=false;
+let micSource=null,recDest=null;
 let toma=null,tomas={sost:[],grave:[],agudo:[]},liveMidi=null,timerInt=null,pract=null,practTone=null;
 let testLo=null,testHi=null,mediaStream=null,rec=null,recChunks=[],recUrl=null;
 function autoPitch(b,sr){
@@ -567,10 +570,15 @@ function permiso(){
   if(permisoP)return permisoP;
   permisoP=(async()=>{
     try{
-      const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false}});
+      const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:true}});
       actx=new (window.AudioContext||window.webkitAudioContext)();
       mediaStream=s;
-      const src=actx.createMediaStreamSource(s);analyser=actx.createAnalyser();analyser.fftSize=2048;src.connect(analyser);
+      micSource=actx.createMediaStreamSource(s);analyser=actx.createAnalyser();analyser.fftSize=2048;micSource.connect(analyser);
+      recDest=actx.createMediaStreamDestination();
+      const hp=actx.createBiquadFilter();hp.type='highpass';hp.frequency.value=80;hp.Q.value=0.7;
+      const comp=actx.createDynamicsCompressor();comp.threshold.value=-18;comp.knee.value=20;comp.ratio.value=4;comp.attack.value=0.005;comp.release.value=0.2;
+      const recGain=actx.createGain();recGain.gain.value=0.9;
+      micSource.connect(hp);hp.connect(comp);comp.connect(recGain);recGain.connect(recDest);
       buf=new Float32Array(analyser.fftSize);sr=actx.sampleRate;escuchando=true;modoDemo=false;
       $('estadoMic').textContent='Mic activo '+sr+'Hz. A4=440.';
       ['btnSost','btnGrave','btnAgudo','btnPrac'].forEach(i=>{if($(i))$(i).disabled=false;});
@@ -606,15 +614,16 @@ function loop(){
     if($('testHz'))$('testHz').textContent=Math.round(r.hz)+' Hz';
     if($('testCents'))$('testCents').textContent=(cents>=0?'+':'')+cents+'¢';
     if($('testNeedle'))$('testNeedle').style.left=(50+Math.max(-50,Math.min(50,cents)))+'%';
-    actualizarGuia(m);
+    actualizarGuia(m,r.clip);
   }else{$('nota').textContent='—';$('hz').textContent='silencio/ruido';$('aro').classList.remove('vivo');liveMidi=null;pintarPiano();
     if($('testNota'))$('testNota').textContent='—';
     if($('testHz'))$('testHz').textContent='silencio/ruido';
     if($('testCents'))$('testCents').textContent='0¢';
     if($('testNeedle'))$('testNeedle').style.left='50%';
-    actualizarGuia(null);
+    actualizarGuia(null,r.clip);
   }
   if(pract&&pract.active){
+    if(r.clip)pract.clips=(pract.clips||0)+1;
     const rem=Math.max(0,(pract.endAt-performance.now())/1000);
     $('pracTimer').textContent=rem.toFixed(1)+'s';
     if(r.hz>0){const pc=(hzToMidi(r.hz)-pract.target)*100;
@@ -666,12 +675,15 @@ function renderTargetSel(){
 function currentTarget(){const s=$('targetSel');return s&&s.value?+s.value:(pract?pract.target:60);}
 function updateTargetUI(){const t=currentTarget();if($('pracTarget'))$('pracTarget').textContent=midiToNota(t);pintarPiano();if(!pract||!pract.active)drawPracChart();actualizarGuia(null);}
 let guiaUltima='';
-function actualizarGuia(m){
+function actualizarGuia(m,clip){
   const el=$('pracGuia');if(!el)return;
   const target=currentTarget(),nombre=midiToNota(target);
-  el.classList.remove('ok','warn');
+  el.classList.remove('ok','warn','clip');
   let html='';
-  if(m==null){
+  if(clip){
+    el.classList.add('clip');
+    html='<span class="pg-arrow">!</span><span>Clip saturado: alejate del micrófono</span>';
+  }else if(m==null){
     const pref=escuchando?'cantá':'activá el mic y cantá';
     html='<span class="pg-arrow">◎</span><span>Guía: '+pref+' <b>'+nombre+'</b></span>';
   }else{
@@ -791,11 +803,12 @@ async function startPract(){
   }
   let secs=Math.max(3,Math.min(60,parseInt($('pracSecs').value)||10));$('pracSecs').value=secs;
   stopPlayback();
-  pract={target:currentTarget(),samples:[],startAt:performance.now(),endAt:performance.now()+secs*1000,secs,active:true,drawN:0};
+  pract={target:currentTarget(),samples:[],clips:0,startAt:performance.now(),endAt:performance.now()+secs*1000,secs,active:true,drawN:0};
   $('pracRes').innerHTML='';drawPracChart();
   $('btnPrac').disabled=true;$('btnPracStop').disabled=false;$('targetSel').disabled=true;$('pracSecs').disabled=true;$('btnEjemplo').disabled=true;
   if($('pracDrone').checked)startDrone();
-  if(mediaStream&&window.MediaRecorder){try{recChunks=[];rec=new MediaRecorder(mediaStream);rec.ondataavailable=e=>{if(e.data&&e.data.size)recChunks.push(e.data);};rec.onstop=()=>{const a=$('pracPlayback');if(!a||!recChunks.length){rec=null;return;}if(recUrl)URL.revokeObjectURL(recUrl);recUrl=URL.createObjectURL(new Blob(recChunks,{type:recChunks[0].type||'audio/webm'}));recChunks=[];rec=null;a.src=recUrl;a.hidden=false;};rec.start();}catch(e){rec=null;}}
+  const recStream=recDest&&recDest.stream?recDest.stream:mediaStream;
+  if(recStream&&window.MediaRecorder){try{recChunks=[];rec=new MediaRecorder(recStream);rec.ondataavailable=e=>{if(e.data&&e.data.size)recChunks.push(e.data);};rec.onstop=()=>{const a=$('pracPlayback');if(!a||!recChunks.length){rec=null;return;}if(recUrl)URL.revokeObjectURL(recUrl);recUrl=URL.createObjectURL(new Blob(recChunks,{type:recChunks[0].type||'audio/webm'}));recChunks=[];rec=null;a.src=recUrl;a.hidden=false;};rec.start();}catch(e){rec=null;}}
   pintarPiano();
 }
 function stopPract(){
@@ -808,7 +821,10 @@ function stopPract(){
 }
 function finalizePract(){
   const s=pract.samples,targetName=midiToNota(pract.target);
-  if(s.length<8){$('pracRes').innerHTML='<div class="err">Muy poca voz detectada. Acercate al mic y sostené la nota.</div>';drawPracChart();return;}
+  if(s.length<8){
+    const msg=(pract.clips||0)>5?'Audio saturado (clip): alejate del micrófono y repetí.':'Muy poca voz detectada. Acercate al mic y sostené la nota.';
+    $('pracRes').innerHTML='<div class="err">'+msg+'</div>';drawPracChart();return;
+  }
   const cents=s.map(x=>(x.m-pract.target)*100),n=s.length;
   const in25=cents.filter(c=>Math.abs(c)<=25).length,in50=cents.filter(c=>Math.abs(c)<=50).length,off=cents.filter(c=>Math.abs(c)>50).length;
   const mean=cents.reduce((a,b)=>a+b,0)/n;
