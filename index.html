@@ -256,6 +256,8 @@ select:focus,input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .ej small{color:var(--ink-3);font-size:12.5px;line-height:1.45}
 .ej small b{color:var(--ink);font-weight:600}
 .ej a{font-size:12.5px;font-weight:600}
+.ej video,.ej iframe{display:block;width:100%;aspect-ratio:16/9;height:auto;max-height:none;margin:4px 0 2px;border-radius:10px;border:1px solid var(--line);background:#000}
+.ej iframe{border:0}
 .transp{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .transp small{font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);margin-right:4px}
 .transp button{font-family:var(--mono);font-size:11px;color:var(--ink-2);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:4px 8px;cursor:pointer}
@@ -1063,6 +1065,15 @@ const EJS=[
  {n:'19-Agudos Sin Forzar',obj:'Ampliar agudo sin forzar',rango:['G2','D4'],dur:'s/curso',link:'',file:'https://github.com/Gastunchy/canto/releases/download/curso-v1/19-taller-agudos-sin-forzar.mp4'},
 ];
 let transp={};
+function videoRutina(e){
+  let html='';
+  if(e.file)html+='<video controls preload="metadata" playsinline src="'+encodeURI(e.file)+'"></video>';
+  if(e.link){
+    const m=e.link.match(/(?:youtu\.be\/|[?&]v=|embed\/)([\w-]+)/);
+    if(m)html+='<iframe src="https://www.youtube.com/embed/'+m[1]+'" title="'+esc(e.n)+'" loading="lazy" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>';
+  }
+  return html;
+}
 function renderEjs(){
   const last=cargar().slice(-1)[0];
   $('listaEj').innerHTML=EJS.map((e,i)=>{
@@ -1072,8 +1083,8 @@ function renderEjs(){
       :(eMin<last.nota_min-2||eMax>last.nota_max+2)
       ?'<div class="warn">Excede tu rango ('+midiToNota(last.nota_min)+'–'+midiToNota(last.nota_max)+'). Transportá o evitá.</div>'
       :'<div class="ok">Dentro de rango seguro.</div>';
-    return '<div class="col"><div class="ej"><h4>'+e.n+'</h4><small>'+e.obj+' · <b>'+midiToNota(eMin)+'–'+midiToNota(eMax)+'</b> · '+e.dur+'</small><br>'
-      +(e.link?'<a href="'+e.link+'" target="_blank">youtube</a> ':'')+(e.file?'<a href="'+e.file+'" target="_blank">video</a>':'')
+    return '<div class="col"><div class="ej"><h4>'+e.n+'</h4><small>'+e.obj+' · <b>'+midiToNota(eMin)+'–'+midiToNota(eMax)+'</b> · '+e.dur+'</small>'
+      +videoRutina(e)
       +'<div class="transp"><small>Transportar:</small> <button data-i="'+i+'" data-t="-2">-2</button><button data-i="'+i+'" data-t="-1">-1</button><button data-i="'+i+'" data-t="0">0</button><button data-i="'+i+'" data-t="1">+1</button><button data-i="'+i+'" data-t="2">+2</button></div>'+aviso+'</div></div>';
   }).join('');
   document.querySelectorAll('.transp button').forEach(b=>b.onclick=()=>{transp[b.dataset.i]=+b.dataset.t;renderEjs();});

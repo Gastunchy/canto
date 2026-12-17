@@ -35,7 +35,8 @@ const GOOGLE_CLIENT_ID = env('GOOGLE_CLIENT_ID', '');
 const ALLOWED_EMAILS = env('ALLOWED_EMAILS', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const LLM_API_KEY = env('LLM_API_KEY', '');
 const LLM_BASE_URL = env('LLM_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '');
-const LLM_MODEL = env('LLM_MODEL', 'gemini-2.5-flash');
+const LLM_MODEL = env('LLM_MODEL', 'gemini-3.5-flash-lite');
+const LLM_MODELOS = [LLM_MODEL, 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].filter((v, i, a) => v && a.indexOf(v) === i);
 const COOKIE_SESION = 'canto_sesion';
 const SESION_DIAS = 30;
 const ROOT = __dirname;
@@ -385,36 +386,42 @@ app.post('/api/chat', chatRateLimit, requireDb, requireAuth, async (req, res) =>
     console.error('[chat] contexto:', e && e.message ? e.message : e);
   }
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 30000);
-    let response, data;
-    try {
-      response = await fetch(LLM_BASE_URL + '/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LLM_API_KEY },
-        body: JSON.stringify({
-          model: LLM_MODEL,
-          messages: [{ role: 'system', content: CHAT_SISTEMA + '\n\nContexto del usuario:\n' + contexto }, ...mensajes],
-          temperature: 0.6,
-          max_tokens: 600,
-        }),
-        signal: ctrl.signal,
-      });
-      data = await response.json().catch(() => null);
-    } finally {
-      clearTimeout(timer);
+    for (let i = 0; i < LLM_MODELOS.length; i++) {
+      const modelo = LLM_MODELOS[i];
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 30000);
+      let response, data;
+      try {
+        response = await fetch(LLM_BASE_URL + '/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LLM_API_KEY },
+          body: JSON.stringify({
+            model: modelo,
+            messages: [{ role: 'system', content: CHAT_SISTEMA + '\n\nContexto del usuario:\n' + contexto }, ...mensajes],
+            temperature: 0.6,
+            max_tokens: 600,
+          }),
+          signal: ctrl.signal,
+        });
+        data = await response.json().catch(() => null);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!response.ok) {
+        const crudo = data && data.error && data.error.message ? data.error.message : (data && data.message) || '';
+        const detalle = detalleSeguro(crudo);
+        const falloModelo = response.status === 404 || (response.status === 400 && /model|not found|not supported|no longer available|invalid/i.test(crudo));
+        console.error('[chat] LLM respondió', response.status, 'modelo', modelo, detalle);
+        if (falloModelo && i < LLM_MODELOS.length - 1) continue;
+        return res.status(502).json({ error: 'El agente no pudo responder. Probá de nuevo.', detalle: 'HTTP ' + response.status + ' · modelo ' + modelo + (detalle ? ' · ' + detalle : '') });
+      }
+      let content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      if (Array.isArray(content)) content = content.map((p) => (typeof p === 'string' ? p : (p && p.text) || '')).join('');
+      const reply = typeof content === 'string' ? content.trim() : '';
+      if (!reply) return res.status(502).json({ error: 'El agente no devolvió respuesta.' });
+      return res.json({ reply });
     }
-    if (!response.ok) {
-      const crudo = data && data.error && data.error.message ? data.error.message : (data && data.message) || '';
-      const detalle = detalleSeguro(crudo);
-      console.error('[chat] LLM respondió', response.status, detalle);
-      return res.status(502).json({ error: 'El agente no pudo responder. Probá de nuevo.', detalle: 'HTTP ' + response.status + (detalle ? ' · ' + detalle : '') });
-    }
-    let content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-    if (Array.isArray(content)) content = content.map((p) => (typeof p === 'string' ? p : (p && p.text) || '')).join('');
-    const reply = typeof content === 'string' ? content.trim() : '';
-    if (!reply) return res.status(502).json({ error: 'El agente no devolvió respuesta.' });
-    res.json({ reply });
+    res.status(502).json({ error: 'El agente no pudo responder. Probá de nuevo.' });
   } catch (e) {
     if (e && e.name === 'AbortError') return res.status(504).json({ error: 'El agente tardó demasiado. Probá de nuevo.' });
     const causa = e && e.cause ? (e.cause.code || e.cause.message || '') : '';
