@@ -228,6 +228,20 @@ select:focus,input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .prac-guia.warn b{color:var(--amber)}
 .prac-guia.clip{color:var(--red);border-color:rgba(169,53,35,.35);background:var(--red-soft)}
 .prac-guia.clip b{color:var(--red)}
+.prac-layout{display:grid;grid-template-columns:1fr;gap:16px;align-items:start}
+@media(min-width:980px){.prac-layout{grid-template-columns:minmax(0,1fr) 300px}.prac-side{position:sticky;top:84px}}
+.prac-side{padding:18px 18px 14px}
+.prac-side .prac-guia{display:flex;width:100%;margin:0 0 12px;border-radius:14px;padding:9px 11px;line-height:1.35;align-items:flex-start}
+.prac-side .prac-guia .pg-arrow{flex:none;margin-top:1px}
+.prac-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.prac-rango{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--accent-ink);background:var(--accent-soft);border:1px solid rgba(27,58,100,.15);border-radius:999px;padding:4px 9px;white-space:nowrap}
+#pracRuler{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+.prac-legend{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:10px;font-family:var(--mono);font-size:9.5px;letter-spacing:.03em;color:var(--ink-3)}
+.prac-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+.prac-legend .lg-cur{background:var(--green)}
+.prac-legend .lg-tgt{background:var(--gold)}
+.prac-legend .lg-rng{background:rgba(31,92,74,.35)}
+.prac-side-info{margin:9px 0 0;font-size:11.5px;color:var(--ink-3);line-height:1.4}
 #pracRes{margin-top:12px}
 #pracChart,#chart{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:14px;background:var(--surface);margin-top:14px}
 
@@ -456,6 +470,7 @@ h1{font-size:clamp(38px,11vw,52px)}
 <p>Elegí la nota objetivo, escuchá el ejemplo y grabá. Mide el % de tiempo afinado en la nota elegida, no solo “cerca de alguna”.</p>
 </div>
 </header>
+<div class="prac-layout">
 <div class="panel">
 <div class="prac-row">
 <label>Nota objetivo <select id="targetSel"></select></label>
@@ -477,7 +492,6 @@ h1{font-size:clamp(38px,11vw,52px)}
 </div>
 <div class="timer" id="pracTimer" style="font-size:18px">—</div>
 </div>
-<div class="prac-guia" id="pracGuia"><span class="pg-arrow">◎</span><span>Guía: cantá <b id="pracGuiaNota">C4</b></span></div>
 <div class="btn-row">
 <button class="btn btn-laton" id="btnPrac" disabled>● Grabar práctica</button>
 <button class="btn btn-ghost" id="btnPracStop" disabled>■ Detener</button>
@@ -485,6 +499,17 @@ h1{font-size:clamp(38px,11vw,52px)}
 <div id="pracRes"></div>
 <canvas id="pracChart" width="900" height="140" aria-label="Traza de afinación contra la nota objetivo"></canvas>
 <audio id="pracPlayback" controls hidden></audio>
+</div>
+<aside class="panel prac-side" id="pracSide" aria-label="Guía de nota y rango vocal">
+<div class="prac-side-head">
+<span class="tag">Guía de nota</span>
+<span class="prac-rango" id="pracRangoTxt">Sin medición</span>
+</div>
+<div class="prac-guia" id="pracGuia"><span class="pg-arrow">◎</span><span>Guía: cantá <b id="pracGuiaNota">C4</b></span></div>
+<canvas id="pracRuler" width="600" height="680" aria-label="Regla de tu rango vocal con nota actual y objetivo"></canvas>
+<div class="prac-legend"><span><i class="lg-cur"></i>Ahora</span><span><i class="lg-tgt"></i>Objetivo</span><span><i class="lg-rng"></i>Tu rango medido</span></div>
+<p class="prac-side-info" id="pracRangoInfo">Hacé el test de voz para medir tu rango y verlo acá.</p>
+</aside>
 </div>
 </section>
 
@@ -721,8 +746,8 @@ function renderTargetSel(){
   updateTargetUI();
 }
 function currentTarget(){const s=$('targetSel');return s&&s.value?+s.value:(pract?pract.target:60);}
-function updateTargetUI(){const t=currentTarget();if($('pracTarget'))$('pracTarget').textContent=midiToNota(t);pintarPiano();if(!pract||!pract.active)drawPracChart();actualizarGuia(null);}
-let guiaUltima='';
+function updateTargetUI(){const t=currentTarget();if($('pracTarget'))$('pracTarget').textContent=midiToNota(t);pintarPiano();if(!pract||!pract.active)drawPracChart();actualizarGuia(null);reglaClave='';dibujarRegla(null,false);}
+let guiaUltima='',guiaM=null,guiaClip=false,reglaUltima=0,reglaClave='';
 function actualizarGuia(m,clip){
   const el=$('pracGuia');if(!el)return;
   const target=currentTarget(),nombre=midiToNota(target);
@@ -751,8 +776,77 @@ function actualizarGuia(m,clip){
       html='<span class="pg-arrow">↑</span><span>Estás en <b>'+actual+'</b> · subí '+d+dest+'</span>';
     }
   }
-  if(html===guiaUltima)return;
-  guiaUltima=html;el.innerHTML=html;
+  if(html!==guiaUltima){guiaUltima=html;el.innerHTML=html;}
+  guiaM=m;guiaClip=!!clip;
+  const clave=(m==null?'n':m.toFixed(2))+'|'+(clip?1:0)+'|'+target;
+  const ahora=performance.now();
+  if(clave!==reglaClave&&ahora-reglaUltima>80){reglaClave=clave;reglaUltima=ahora;dibujarRegla(m,clip);}
+}
+function dibujarRegla(m,clip){
+  const cv=$('pracRuler');if(!cv)return;
+  const W=300,H=340,c=cv.getContext('2d');
+  c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cv.width,cv.height);
+  c.setTransform(cv.width/W,0,0,cv.height/H,0,0);
+  const meds=cargar(),ult=meds.length?meds[meds.length-1]:null;
+  const target=currentTarget();
+  const rangoTxt=$('pracRangoTxt'),info=$('pracRangoInfo');
+  if(!ult){
+    if(rangoTxt)rangoTxt.textContent='Sin medición';
+    if(info)info.textContent='Hacé el test de voz para medir tu rango y verlo acá.';
+    c.fillStyle='#627083';c.font='12px "IBM Plex Mono",monospace';c.textAlign='center';
+    c.fillText('Sin rango medido',W/2,H/2-10);
+    c.font='10.5px "IBM Plex Mono",monospace';
+    c.fillText('Medí tu rango en la sección Medir',W/2,H/2+10);
+    c.textAlign='left';return;
+  }
+  if(!Number.isFinite(ult.nota_min)||!Number.isFinite(ult.nota_max)){
+    if(rangoTxt)rangoTxt.textContent='Sin medición';
+    if(info)info.textContent='La última medición no tiene rango de notas; repetí el test de voz.';
+    c.fillStyle='#627083';c.font='12px "IBM Plex Mono",monospace';c.textAlign='center';
+    c.fillText('Medición sin notas',W/2,H/2-10);c.textAlign='left';return;
+  }
+  const mn=Math.min(ult.nota_min,ult.nota_max),mx=Math.max(ult.nota_min,ult.nota_max);
+  const hz=(ult.hz_min&&ult.hz_max)?' ('+Math.round(ult.hz_min)+' Hz) – '+midiToNota(mx)+' ('+Math.round(ult.hz_max)+' Hz)':'';
+  if(rangoTxt)rangoTxt.textContent=midiToNota(mn)+'–'+midiToNota(mx);
+  if(info)info.textContent='Rango medido: '+midiToNota(mn)+hz+' · '+ult.fecha_test;
+  const lo=Math.min(mn-2,target-2),hi=Math.max(mx+2,target+2);
+  const top=14,bottom=H-14,inner=Math.max(1,bottom-top);
+  const y=n=>bottom-(n-lo)/(hi-lo)*inner;
+  const labR=74,railL=88,railR=132,railX=(railL+railR)/2;
+  c.fillStyle='rgba(18,38,63,.04)';c.fillRect(railL,top,railR-railL,bottom-top);
+  c.strokeStyle='#d9cfbb';c.lineWidth=1;c.beginPath();c.moveTo(railL,top);c.lineTo(railL,bottom);c.moveTo(railR,top);c.lineTo(railR,bottom);c.stroke();
+  const yMax=y(mx),yMin=y(mn);
+  c.fillStyle='rgba(31,92,74,.16)';c.fillRect(railL,yMax,railR-railL,Math.max(1,yMin-yMax));
+  c.fillStyle='#1f5c4a';c.fillRect(railL,yMax-1,railR-railL,2);c.fillRect(railL,yMin-1,railR-railL,2);
+  const naturales=[0,2,4,5,7,9,11],span=hi-lo,labelAll=span<=18;
+  c.font='10px "IBM Plex Mono",monospace';
+  let ultEtiquetaY=999;
+  for(let n=Math.ceil(lo);n<=Math.floor(hi);n++){
+    const yy=y(n),esNat=naturales.includes(((n%12)+12)%12);
+    c.strokeStyle=esNat?'#b9ae98':'#e0d7c5';c.lineWidth=1;
+    c.beginPath();c.moveTo(railL-6,yy);c.lineTo(railL,yy);c.stroke();
+    if((labelAll||esNat)&&Math.abs(yy-ultEtiquetaY)>=8.5){
+      c.fillStyle=esNat?'#44546b':'#6b7a8c';c.textAlign='right';
+      c.fillText(midiToNota(n),labR-2,yy+3);
+      ultEtiquetaY=yy;
+    }
+  }
+  const ty=y(target);
+  c.strokeStyle='#9c7b3c';c.lineWidth=1.5;c.setLineDash([3,3]);
+  c.beginPath();c.moveTo(railL-4,ty);c.lineTo(railR+6,ty);c.stroke();c.setLineDash([]);
+  c.fillStyle='#9c7b3c';c.beginPath();c.moveTo(railL-12,ty);c.lineTo(railL-5,ty-4);c.lineTo(railL-5,ty+4);c.closePath();c.fill();
+  c.font='600 10px "IBM Plex Mono",monospace';c.textAlign='right';
+  c.fillText('OBJ '+midiToNota(target),W-8,ty-4);
+  if(m!=null){
+    const color=clip?'#a93523':(Math.abs((m-target)*100)<=25?'#1f5c4a':Math.abs((m-target)*100)<=50?'#8a5a0b':'#1b3a64');
+    const cur=Math.max(lo,Math.min(hi,m)),cy=y(cur);
+    c.strokeStyle=color;c.lineWidth=1.5;c.beginPath();c.moveTo(railL-6,cy);c.lineTo(railR+6,cy);c.stroke();
+    c.fillStyle=color;c.beginPath();c.arc(railX,cy,5.5,0,7);c.fill();
+    c.strokeStyle='#fff';c.lineWidth=1.5;c.stroke();
+    c.fillStyle=color;c.textAlign='left';
+    c.fillText(clip?'AHORA CLIP':'AHORA '+midiToNota(Math.round(m))+(m<mn||m>mx?(m<mn?' ↓':' ↑'):''),railR+8,cy+4);
+  }
+  c.textAlign='left';
 }
 function ensureCtx(){if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();return actx;}
 // piano real: muestras Salamander Grand Piano (CC-BY, ver audio/piano/CREDITOS.txt)
@@ -1230,6 +1324,7 @@ async function chatEnviar(texto){
 }
 function renderHist(){
   const a=cargar();
+  if($('pracRuler')){reglaClave='';dibujarRegla(guiaM,guiaClip);}
   $('hist').innerHTML=a.map(m=>'<tr><td>'+m.fecha_test+'</td><td>'+midiToNota(m.nota_min)+' '+Math.round(m.hz_min)+'Hz</td><td>'+midiToNota(m.nota_max)+' '+Math.round(m.hz_max)+'Hz</td><td>'+(m.nota_max-m.nota_min)+' st</td><td>'+m.metodo+'</td></tr>').join('');
   // KPIs
   $('kSes').textContent=a.length;
