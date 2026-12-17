@@ -17,11 +17,16 @@ if (fs.existsSync(envFile)) {
 const express = require('express');
 const { MongoClient } = require('mongodb');
 
-const PORT = parseInt(process.env.PORT || '8000', 10);
-const MONGODB_URI = process.env.MONGODB_URI || '';
-const MONGODB_DB = process.env.MONGODB_DB || 'canto_pro';
-const COL_MED = process.env.MONGODB_COLLECTION_MEDICIONES || 'mediciones';
-const COL_PRAC = process.env.MONGODB_COLLECTION_PRACTICAS || 'practicas';
+function env(nombre, defecto) {
+  const raw = (process.env[nombre] || '').trim().replace(/^["']|["']$/g, '').trim();
+  return raw || defecto;
+}
+
+const PORT = parseInt(env('PORT', '8000'), 10) || 8000;
+const MONGODB_URI = env('MONGODB_URI', '');
+const MONGODB_DB = env('MONGODB_DB', 'canto_pro');
+const COL_MED = env('MONGODB_COLLECTION_MEDICIONES', 'mediciones');
+const COL_PRAC = env('MONGODB_COLLECTION_PRACTICAS', 'practicas');
 const ROOT = __dirname;
 const CURSO_DIR = path.join(ROOT, 'Curso');
 const INDEX_FILE = path.join(ROOT, 'index.html');
@@ -29,6 +34,17 @@ const INDEX_FILE = path.join(ROOT, 'index.html');
 let client = null;
 let db = null;
 let conectando = false;
+let ultimoError = '';
+
+function clasificarError(e) {
+  const m = String((e && e.message) || e || '');
+  if (/authentication failed|bad auth|SCRAM|auth failed/i.test(m)) return 'auth';
+  if (/ENOTFOUND|getaddrinfo|DNS/i.test(m)) return 'dns';
+  if (/IP|whitelist|not authorized|ETIMEDOUT|timed out|Server selection|ECONNREFUSED/i.test(m)) return 'network';
+  if (/Invalid scheme|MongoParseError|URI/i.test(m)) return 'uri';
+  if (/SSL|TLS|certificate/i.test(m)) return 'tls';
+  return 'unknown';
+}
 
 async function initMongo() {
   if (!MONGODB_URI || db || conectando) return;
@@ -45,9 +61,11 @@ async function initMongo() {
       d.collection(COL_PRAC).createIndex({ creado_en: 1 }, { name: 'creado_en_1' }),
     ]);
     db = d;
+    ultimoError = '';
     console.log('[mongo] conectado a la base', MONGODB_DB);
   } catch (e) {
-    console.error('[mongo] error de conexión:', e && e.message ? e.message : e);
+    ultimoError = String((e && e.message) || e || 'error');
+    console.error('[mongo] error de conexión (' + clasificarError(e) + '):', ultimoError);
     try { if (client) await client.close(); } catch (_) {}
     client = null;
     setTimeout(initMongo, 15000).unref();
@@ -145,7 +163,9 @@ function requireDb(req, res, next) {
 }
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, mongo: !!db, db: db ? MONGODB_DB : null });
+  let mongoError = null;
+  if (!db) mongoError = !MONGODB_URI ? 'no-configurada' : !ultimoError ? 'conectando' : clasificarError(ultimoError);
+  res.json({ ok: true, mongo: !!db, db: db ? MONGODB_DB : null, mongoError });
 });
 
 app.get('/api/mediciones', rateLimit, requireDb, async (req, res) => {
