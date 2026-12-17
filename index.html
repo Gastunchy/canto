@@ -219,6 +219,13 @@ select:focus,input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .prac-live .cents-bar{flex:1;min-width:180px;margin:0 2px}
 #pracNeedle{position:absolute;top:-5px;width:3.5px;height:18px;background:var(--accent);border-radius:2px;left:50%;transition:left .08s linear}
 .prac-live .cents-lab{color:var(--ink-3)}
+.prac-guia{display:inline-flex;align-items:center;gap:8px;margin:0 0 2px;font-family:var(--mono);font-size:11px;letter-spacing:.03em;color:var(--ink-2);border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:6px 12px;min-height:32px;max-width:100%;transition:background .15s,border-color .15s,color .15s}
+.prac-guia b{color:var(--ink);font-weight:600}
+.prac-guia .pg-arrow{font-size:13px;line-height:1;font-weight:600}
+.prac-guia.ok{color:var(--green);border-color:rgba(31,92,74,.35);background:var(--green-soft)}
+.prac-guia.ok b{color:var(--green)}
+.prac-guia.warn{color:var(--amber);border-color:rgba(138,90,11,.35);background:var(--amber-soft)}
+.prac-guia.warn b{color:var(--amber)}
 #pracRes{margin-top:12px}
 #pracChart,#chart{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:14px;background:var(--surface);margin-top:14px}
 
@@ -441,6 +448,7 @@ h1{font-size:clamp(38px,11vw,52px)}
 </div>
 <div class="timer" id="pracTimer" style="font-size:18px">—</div>
 </div>
+<div class="prac-guia" id="pracGuia"><span class="pg-arrow">◎</span><span>Guía: cantá <b id="pracGuiaNota">C4</b></span></div>
 <div class="btn-row">
 <button class="btn btn-laton" id="btnPrac" disabled>● Grabar práctica</button>
 <button class="btn btn-ghost" id="btnPracStop" disabled>■ Detener</button>
@@ -598,11 +606,13 @@ function loop(){
     if($('testHz'))$('testHz').textContent=Math.round(r.hz)+' Hz';
     if($('testCents'))$('testCents').textContent=(cents>=0?'+':'')+cents+'¢';
     if($('testNeedle'))$('testNeedle').style.left=(50+Math.max(-50,Math.min(50,cents)))+'%';
+    actualizarGuia(m);
   }else{$('nota').textContent='—';$('hz').textContent='silencio/ruido';$('aro').classList.remove('vivo');liveMidi=null;pintarPiano();
     if($('testNota'))$('testNota').textContent='—';
     if($('testHz'))$('testHz').textContent='silencio/ruido';
     if($('testCents'))$('testCents').textContent='0¢';
     if($('testNeedle'))$('testNeedle').style.left='50%';
+    actualizarGuia(null);
   }
   if(pract&&pract.active){
     const rem=Math.max(0,(pract.endAt-performance.now())/1000);
@@ -654,7 +664,36 @@ function renderTargetSel(){
   updateTargetUI();
 }
 function currentTarget(){const s=$('targetSel');return s&&s.value?+s.value:(pract?pract.target:60);}
-function updateTargetUI(){const t=currentTarget();if($('pracTarget'))$('pracTarget').textContent=midiToNota(t);pintarPiano();if(!pract||!pract.active)drawPracChart();}
+function updateTargetUI(){const t=currentTarget();if($('pracTarget'))$('pracTarget').textContent=midiToNota(t);pintarPiano();if(!pract||!pract.active)drawPracChart();actualizarGuia(null);}
+let guiaUltima='';
+function actualizarGuia(m){
+  const el=$('pracGuia');if(!el)return;
+  const target=currentTarget(),nombre=midiToNota(target);
+  el.classList.remove('ok','warn');
+  let html='';
+  if(m==null){
+    const pref=escuchando?'cantá':'activá el mic y cantá';
+    html='<span class="pg-arrow">◎</span><span>Guía: '+pref+' <b>'+nombre+'</b></span>';
+  }else{
+    const actual=midiToNota(Math.round(m)),cents=Math.round((m-target)*100),diff=Math.round(m)-target,absDiff=Math.abs(diff);
+    if(Math.abs(cents)<=25){
+      el.classList.add('ok');
+      html='<span class="pg-arrow">✓</span><span>Estás en <b>'+actual+'</b> · afinado en '+nombre+'</span>';
+    }else if(cents>25){
+      el.classList.add('warn');
+      const d=absDiff>=1?absDiff+' semitono'+(absDiff>1?'s':''):Math.abs(cents)+'¢';
+      const dest=actual===nombre?' para afinar':' hacia '+nombre;
+      html='<span class="pg-arrow">↓</span><span>Estás en <b>'+actual+'</b> · bajá '+d+dest+'</span>';
+    }else{
+      el.classList.add('warn');
+      const d=absDiff>=1?absDiff+' semitono'+(absDiff>1?'s':''):Math.abs(cents)+'¢';
+      const dest=actual===nombre?' para afinar':' hacia '+nombre;
+      html='<span class="pg-arrow">↑</span><span>Estás en <b>'+actual+'</b> · subí '+d+dest+'</span>';
+    }
+  }
+  if(html===guiaUltima)return;
+  guiaUltima=html;el.innerHTML=html;
+}
 function ensureCtx(){if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();return actx;}
 // piano real: muestras Salamander Grand Piano (CC-BY, ver audio/piano/CREDITOS.txt)
 const PIANO_MUESTRAS=[[39,'Ds2'],[42,'Fs2'],[45,'A2'],[48,'C3'],[51,'Ds3'],[54,'Fs3'],[57,'A3'],[60,'C4'],[63,'Ds4'],[66,'Fs4'],[69,'A4'],[72,'C5']];
