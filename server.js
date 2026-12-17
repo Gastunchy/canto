@@ -31,6 +31,7 @@ const COL_MED = env('MONGODB_COLLECTION_MEDICIONES', 'mediciones');
 const COL_PRAC = env('MONGODB_COLLECTION_PRACTICAS', 'practicas');
 const COL_USR = env('MONGODB_COLLECTION_USUARIOS', 'usuarios');
 const COL_SES = env('MONGODB_COLLECTION_SESIONES', 'sesiones');
+const COL_CHAT = env('MONGODB_COLLECTION_CHATS', 'chats');
 const GOOGLE_CLIENT_ID = env('GOOGLE_CLIENT_ID', '');
 const ALLOWED_EMAILS = env('ALLOWED_EMAILS', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const LLM_API_KEY = env('LLM_API_KEY', '');
@@ -77,6 +78,8 @@ async function initMongo() {
       d.collection(COL_PRAC).createIndex({ usuario_sub: 1, id_cliente: 1 }, { unique: true, name: 'uniq_usuario_id_cliente' }),
       d.collection(COL_PRAC).createIndex({ creado_en: 1 }, { name: 'creado_en_1' }),
       d.collection(COL_PRAC).createIndex({ usuario_sub: 1, creado_en: 1 }, { name: 'usuario_creado' }),
+      d.collection(COL_CHAT).createIndex({ usuario_sub: 1, id_cliente: 1 }, { unique: true, name: 'uniq_usuario_id_cliente' }),
+      d.collection(COL_CHAT).createIndex({ usuario_sub: 1, creado_en: 1 }, { name: 'usuario_creado' }),
       d.collection(COL_SES).createIndex({ expira_en: 1 }, { expireAfterSeconds: 0, name: 'ttl_expira_en' }),
     ]);
     db = d;
@@ -368,18 +371,92 @@ function detalleSeguro(v) {
   return String(v || '').replace(/AIza[0-9A-Za-z_-]{10,}/g, '[key]').replace(/\s+/g, ' ').trim().slice(0, 220);
 }
 
+async function guardarMensajesChat(usuario_sub, mensajes) {
+  if (!db || !mensajes.length) return;
+  const base = Date.now();
+  await db.collection(COL_CHAT).bulkWrite(mensajes.map((m, i) => ({
+    updateOne: {
+      filter: { usuario_sub, id_cliente: m.id_cliente },
+      update: {
+        $set: { rol: m.rol, contenido: m.contenido, actualizado_en: new Date() },
+        $setOnInsert: { creado_en: new Date(base + i) },
+      },
+      upsert: true,
+    },
+  })), { ordered: false });
+}
+
+async function leerHistorialChat(usuario_sub, limite) {
+  const items = await db.collection(COL_CHAT)
+    .find({ usuario_sub }, { projection: { _id: 0, rol: 1, contenido: 1 } })
+    .sort({ creado_en: -1 })
+    .limit(limite)
+    .toArray();
+  return items.reverse()
+    .map((m) => ({ role: m.rol === 'assistant' ? 'assistant' : 'user', content: texto(m.contenido, 2000) }))
+    .filter((m) => m.content);
+}
+
+async function guardarRespuestaChat(usuario_sub, id_cliente, contenido) {
+  if (!db) return;
+  await db.collection(COL_CHAT).updateOne(
+    { usuario_sub, id_cliente },
+    { $setOnInsert: { usuario_sub, id_cliente, rol: 'assistant', contenido, creado_en: new Date() } },
+    { upsert: true }
+  );
+}
+
+app.get('/api/chats', rateLimit, requireDb, requireAuth, async (req, res) => {
+  try {
+    const limite = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 100));
+    const items = await db.collection(COL_CHAT)
+      .find({ usuario_sub: req.usuario._id }, { projection: { _id: 0, usuario_sub: 0 } })
+      .sort({ creado_en: -1 })
+      .limit(limite)
+      .toArray();
+    res.json({ items: items.reverse() });
+  } catch (e) {
+    console.error('[chat] GET historial:', e && e.message ? e.message : e);
+    res.status(500).json({ error: 'No se pudo leer el historial.' });
+  }
+});
+
+app.delete('/api/chats', rateLimit, requireDb, requireAuth, async (req, res) => {
+  try {
+    const r = await db.collection(COL_CHAT).deleteMany({ usuario_sub: req.usuario._id });
+    res.json({ ok: true, borrados: r.deletedCount });
+  } catch (e) {
+    console.error('[chat] DELETE historial:', e && e.message ? e.message : e);
+    res.status(500).json({ error: 'No se pudo borrar el historial.' });
+  }
+});
+
 app.post('/api/chat', chatRateLimit, requireDb, requireAuth, async (req, res) => {
   if (!LLM_API_KEY) return res.status(503).json({ error: 'El chat no está configurado. Falta LLM_API_KEY.' });
   const entrada = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
-  const mensajes = [];
+  const mensajes = [], paraGuardar = [];
   for (const m of entrada.slice(-12)) {
     if (!m || typeof m !== 'object') continue;
     const role = m.role === 'assistant' ? 'assistant' : 'user';
     const content = texto(m.content, 2000);
-    if (content) mensajes.push({ role, content });
+    const id_cliente = texto(m.id_cliente, 96);
+    if (!content) continue;
+    mensajes.push({ role, content });
+    if (id_cliente && ID_RE.test(id_cliente)) paraGuardar.push({ id_cliente, rol: role, contenido: content });
   }
   if (!mensajes.length || mensajes[mensajes.length - 1].role !== 'user') {
     return res.status(400).json({ error: 'Mensaje inválido.' });
+  }
+  let historial = mensajes;
+  try {
+    await guardarMensajesChat(req.usuario._id, paraGuardar);
+    const guardados = await leerHistorialChat(req.usuario._id, 12);
+    const ultimo = mensajes[mensajes.length - 1];
+    if (guardados.length && guardados[guardados.length - 1].role === ultimo.role && guardados[guardados.length - 1].content === ultimo.content) {
+      historial = guardados;
+    }
+  } catch (e) {
+    console.error('[chat] guardar historial:', e && e.message ? e.message : e);
   }
   let contexto = '';
   try { contexto = await contextoChat(req.usuario); } catch (e) {
@@ -397,7 +474,7 @@ app.post('/api/chat', chatRateLimit, requireDb, requireAuth, async (req, res) =>
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LLM_API_KEY },
           body: JSON.stringify({
             model: modelo,
-            messages: [{ role: 'system', content: CHAT_SISTEMA + '\n\nContexto del usuario:\n' + contexto }, ...mensajes],
+            messages: [{ role: 'system', content: CHAT_SISTEMA + '\n\nContexto del usuario:\n' + contexto }, ...historial],
             temperature: 0.6,
             max_tokens: 600,
           }),
@@ -419,7 +496,11 @@ app.post('/api/chat', chatRateLimit, requireDb, requireAuth, async (req, res) =>
       if (Array.isArray(content)) content = content.map((p) => (typeof p === 'string' ? p : (p && p.text) || '')).join('');
       const reply = typeof content === 'string' ? content.trim() : '';
       if (!reply) return res.status(502).json({ error: 'El agente no devolvió respuesta.' });
-      return res.json({ reply });
+      const id_cliente = crypto.randomUUID();
+      try { await guardarRespuestaChat(req.usuario._id, id_cliente, reply); } catch (e) {
+        console.error('[chat] guardar respuesta:', e && e.message ? e.message : e);
+      }
+      return res.json({ reply, id_cliente });
     }
     res.status(502).json({ error: 'El agente no pudo responder. Probá de nuevo.' });
   } catch (e) {
