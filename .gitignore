@@ -14,6 +14,7 @@ tools/
 .opencode/
 *.wav
 *.mp3
+!audio/piano/*.mp3
 *.mp4
 *.docx
 MEMORIA.md

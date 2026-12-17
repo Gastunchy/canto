@@ -29,6 +29,7 @@ const COL_MED = env('MONGODB_COLLECTION_MEDICIONES', 'mediciones');
 const COL_PRAC = env('MONGODB_COLLECTION_PRACTICAS', 'practicas');
 const ROOT = __dirname;
 const CURSO_DIR = path.join(ROOT, 'Curso');
+const AUDIO_DIR = path.join(ROOT, 'audio', 'piano');
 const INDEX_FILE = path.join(ROOT, 'index.html');
 
 let client = null;
@@ -232,6 +233,15 @@ app.get('/Curso/:file', (req, res) => {
   if (!/^[A-Za-z0-9._ -]+\.pdf$/.test(file)) return res.status(404).type('text/plain').send('No encontrado');
   const full = path.join(CURSO_DIR, file);
   if (path.dirname(full) !== CURSO_DIR || !fs.existsSync(full)) return res.status(404).type('text/plain').send('No encontrado');
+  res.sendFile(full);
+});
+
+app.get('/audio/piano/:file', (req, res) => {
+  const file = req.params.file;
+  if (!/^[A-Za-z0-9._-]+\.(mp3|txt)$/.test(file)) return res.status(404).type('text/plain').send('No encontrado');
+  const full = path.join(AUDIO_DIR, file);
+  if (path.dirname(full) !== AUDIO_DIR || !fs.existsSync(full)) return res.status(404).type('text/plain').send('No encontrado');
+  res.set('Cache-Control', 'public, max-age=86400');
   res.sendFile(full);
 });
 

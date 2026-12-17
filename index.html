@@ -352,7 +352,7 @@ h1{font-size:clamp(38px,11vw,52px)}
 <div class="steps" aria-hidden="true"><i id="s1"></i><i id="s2"></i><i id="s3"></i></div>
 <div class="test-grid">
 <div>
-<p class="test-help">1 sostenido 6s → 2 grave mínimo → 3 agudo máximo. Auto-stop 8s, se rechazan clips/ruido. En el piano: verde = nota actual, dorado = mínimo/máximo detectados. <span class="timer" id="timer"></span></p>
+<p class="test-help">1 sostenido 6s → 2 grave mínimo → 3 agudo máximo. Auto-stop 8s, se rechazan clips/ruido. En el piano: verde = nota actual, dorado = mínimo/máximo detectados; tocá una tecla para escuchar la nota con piano. <span class="timer" id="timer"></span></p>
 <div class="btn-row">
 <button class="btn btn-laton" id="btnSost" disabled>● 1 Sostenido</button>
 <button class="btn btn-laton" id="btnGrave" disabled>● 2 Grave</button>
@@ -615,15 +615,86 @@ function renderTargetSel(){
 function currentTarget(){const s=$('targetSel');return s&&s.value?+s.value:(pract?pract.target:60);}
 function updateTargetUI(){const t=currentTarget();if($('pracTarget'))$('pracTarget').textContent=midiToNota(t);pintarPiano();}
 function ensureCtx(){if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();return actx;}
-function playExample(){
-  const ctx=ensureCtx(),midi=currentTarget(),base=ctx.currentTime+0.06;
-  for(let k=0;k<3;k++){
-    const t0=base+k*1.3,dur=0.9,osc=ctx.createOscillator(),g=ctx.createGain();
-    osc.type='sine';osc.frequency.value=midiToHz(midi);
-    g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(0.22,t0+0.04);
-    g.gain.setValueAtTime(0.22,t0+dur-0.12);g.gain.linearRampToValueAtTime(0,t0+dur);
-    osc.connect(g).connect(ctx.destination);osc.start(t0);osc.stop(t0+dur+0.03);
+// piano real: muestras Salamander Grand Piano (CC-BY, ver audio/piano/CREDITOS.txt)
+const PIANO_MUESTRAS=[[39,'Ds2'],[42,'Fs2'],[45,'A2'],[48,'C3'],[51,'Ds3'],[54,'Fs3'],[57,'A3'],[60,'C4'],[63,'Ds4'],[66,'Fs4'],[69,'A4'],[72,'C5']];
+const pianoRaw=new Map();
+let pianoBufs=null,pianoCargando=null,pianoDecod=null;
+function precargarPiano(){
+  if(pianoCargando)return pianoCargando;
+  pianoCargando=Promise.all(PIANO_MUESTRAS.map(async ([m,n])=>{
+    try{const r=await fetch('audio/piano/'+n+'.mp3');if(!r.ok)throw 0;pianoRaw.set(m,await r.arrayBuffer());}catch(e){}
+  })).then(()=>pianoRaw.size);
+  return pianoCargando;
+}
+async function cargarPiano(){
+  const ctx=ensureCtx();
+  if(pianoBufs)return pianoBufs;
+  if(pianoDecod)return pianoDecod;
+  pianoDecod=(async()=>{
+    await precargarPiano();
+    const map=new Map();
+    await Promise.all([...pianoRaw].map(async ([m,ab])=>{
+      try{map.set(m,await ctx.decodeAudioData(ab.slice(0)));}catch(e){}
+    }));
+    pianoBufs=map.size?map:null;
+    return pianoBufs;
+  })();
+  try{return await pianoDecod;}finally{pianoDecod=null;}
+}
+function pianoSynth(ctx,midi,t0,dur,vol){
+  const f=midiToHz(midi);
+  const parciales=[[1,1],[2,.42],[3,.2],[4,.11],[5,.06],[6,.035],[7,.02],[8,.012]];
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0,t0);
+  g.gain.linearRampToValueAtTime(vol,t0+0.008);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0001,vol*0.35),t0+0.18);
+  g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+  g.connect(ctx.destination);
+  parciales.forEach(([n,a],i)=>{
+    const o=ctx.createOscillator(),og=ctx.createGain();
+    o.type='sine';
+    o.frequency.setValueAtTime(f*n*Math.pow(1+0.0004*n*n,1),t0);
+    og.gain.setValueAtTime(a*0.28,t0);
+    og.gain.exponentialRampToValueAtTime(0.0001,t0+dur*(1-i*0.07));
+    o.connect(og).connect(g);o.start(t0);o.stop(t0+dur+0.05);
+  });
+  try{
+    const n=Math.floor(ctx.sampleRate*0.03),b=ctx.createBuffer(1,n,ctx.sampleRate),d=b.getChannelData(0);
+    for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);
+    const s=ctx.createBufferSource(),sg=ctx.createGain(),lp=ctx.createBiquadFilter();
+    s.buffer=b;lp.type='lowpass';lp.frequency.value=Math.min(4000,f*8);sg.gain.value=vol*0.12;
+    s.connect(lp).connect(sg).connect(ctx.destination);s.start(t0);
+  }catch(e){}
+}
+async function tocarPiano(midi,opts){
+  opts=opts||{};
+  let ctx;try{ctx=ensureCtx();}catch(e){return;}
+  let bufs=null;try{bufs=await cargarPiano();}catch(e){}
+  const t0=opts.at!=null?opts.at:ctx.currentTime+0.02;
+  const dur=Math.max(0.25,opts.dur||2.2),vol=opts.vol||0.95;
+  if(bufs&&bufs.size){
+    let best=null,min=99;
+    for(const m of bufs.keys()){const d=Math.abs(m-midi);if(d<min){min=d;best=m;}}
+    const src=ctx.createBufferSource(),g=ctx.createGain();
+    src.buffer=bufs.get(best);
+    src.playbackRate.value=Math.pow(2,(midi-best)/12);
+    g.gain.setValueAtTime(0,t0);
+    g.gain.linearRampToValueAtTime(vol,t0+0.008);
+    g.gain.setValueAtTime(vol,t0+Math.max(0.05,dur-0.35));
+    g.gain.linearRampToValueAtTime(0,t0+dur);
+    src.connect(g).connect(ctx.destination);
+    src.start(t0);src.stop(t0+dur+0.06);
+  }else{
+    pianoSynth(ctx,midi,t0,dur,vol);
   }
+}
+function playExample(){
+  let ctx;try{ctx=ensureCtx();}catch(e){return;}
+  const midi=currentTarget();
+  cargarPiano().catch(()=>null).then(()=>{
+    const base=ctx.currentTime+0.06;
+    for(let k=0;k<3;k++)tocarPiano(midi,{at:base+k*1.3,dur:1.05,vol:0.9});
+  });
 }
 function startDrone(){const ctx=ensureCtx();stopDrone();const osc=ctx.createOscillator(),g=ctx.createGain();osc.type='sine';osc.frequency.value=midiToHz(pract.target);g.gain.value=0.06;osc.connect(g).connect(ctx.destination);osc.start();practTone=osc;}
 function stopDrone(){if(practTone){try{practTone.stop();}catch(e){}practTone=null;}}
@@ -911,12 +982,12 @@ $('btnExport').onclick=()=>{const b=new Blob([localStorage.getItem(K)||'[]'],{ty
 $('btnImport').onclick=()=>$('fileImport').click();
 $('fileImport').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const arr=JSON.parse(r.result);const cur=cargar();localStorage.setItem(K,JSON.stringify(cur.concat(arr)));renderHist();syncRemoto();}catch{alert('JSON inválido');}};r.readAsText(f);};
 $('targetSel').onchange=updateTargetUI;
-document.querySelectorAll('.piano').forEach(p=>p.addEventListener('click',e=>{if(pract&&pract.active)return;const k=e.target.closest('.key');if(!k)return;$('targetSel').value=k.dataset.m;updateTargetUI();}));
+document.querySelectorAll('.piano').forEach(p=>p.addEventListener('click',e=>{if(pract&&pract.active)return;const k=e.target.closest('.key');if(!k)return;const m=+k.dataset.m;$('targetSel').value=m;updateTargetUI();if(!toma)tocarPiano(m,{dur:1.8});}));
 $('btnEjemplo').onclick=playExample;
 $('btnPrac').onclick=startPract;
 $('btnPracStop').onclick=stopPract;
 document.querySelectorAll('#practica [data-sec]').forEach(b=>b.onclick=()=>{$('pracSecs').value=b.dataset.sec;});
-renderTargetSel();renderPiano();renderCurso();renderHist();renderHistPrac();drawPracChart();syncRemoto();permiso();
+renderTargetSel();renderPiano();renderCurso();renderHist();renderHistPrac();drawPracChart();precargarPiano();syncRemoto();permiso();
 </script>
 <script>
 (function(){
