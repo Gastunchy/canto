@@ -1029,7 +1029,10 @@ async function apiReq(ruta,opts){
   const o=Object.assign({},opts||{});delete o.timeout;
   try{
     const r=await fetch(ruta,Object.assign({credentials:'same-origin'},o,{headers:Object.assign({'Content-Type':'application/json'},(opts&&opts.headers)||{}),signal:ctrl.signal}));
-    if(!r.ok)throw new Error('HTTP '+r.status);
+    if(!r.ok){
+      let body=null;try{body=await r.json();}catch(e){}
+      const err=new Error('HTTP '+r.status);err.status=r.status;err.body=body;throw err;
+    }
     return await r.json();
   }finally{clearTimeout(t);}
 }
@@ -1221,6 +1224,7 @@ async function chatEnviar(texto){
     else if(e&&e.message==='HTTP 429')msg='Demasiadas consultas seguidas. Esperá un minuto y probá de nuevo.';
     else if(e&&e.message==='HTTP 504')msg='El agente tardó demasiado en responder. Probá de nuevo.';
     else if(e&&e.message==='HTTP 401')msg='Tu sesión venció. Volvé a iniciar sesión con Google.';
+    else if(e&&e.body&&e.body.detalle)msg+=' Detalle: '+e.body.detalle;
     chatError=msg;
   }finally{chatEnviando=false;chatRender();}
 }

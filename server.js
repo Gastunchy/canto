@@ -363,6 +363,10 @@ async function contextoChat(usuario) {
   return lineas.join('\n');
 }
 
+function detalleSeguro(v) {
+  return String(v || '').replace(/AIza[0-9A-Za-z_-]{10,}/g, '[key]').replace(/\s+/g, ' ').trim().slice(0, 220);
+}
+
 app.post('/api/chat', chatRateLimit, requireDb, requireAuth, async (req, res) => {
   if (!LLM_API_KEY) return res.status(503).json({ error: 'El chat no está configurado. Falta LLM_API_KEY.' });
   const entrada = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
@@ -401,9 +405,10 @@ app.post('/api/chat', chatRateLimit, requireDb, requireAuth, async (req, res) =>
       clearTimeout(timer);
     }
     if (!response.ok) {
-      const detalle = data && data.error && data.error.message ? String(data.error.message).slice(0, 300) : '';
+      const crudo = data && data.error && data.error.message ? data.error.message : (data && data.message) || '';
+      const detalle = detalleSeguro(crudo);
       console.error('[chat] LLM respondió', response.status, detalle);
-      return res.status(502).json({ error: 'El agente no pudo responder. Probá de nuevo.' });
+      return res.status(502).json({ error: 'El agente no pudo responder. Probá de nuevo.', detalle: 'HTTP ' + response.status + (detalle ? ' · ' + detalle : '') });
     }
     let content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if (Array.isArray(content)) content = content.map((p) => (typeof p === 'string' ? p : (p && p.text) || '')).join('');
@@ -412,8 +417,10 @@ app.post('/api/chat', chatRateLimit, requireDb, requireAuth, async (req, res) =>
     res.json({ reply });
   } catch (e) {
     if (e && e.name === 'AbortError') return res.status(504).json({ error: 'El agente tardó demasiado. Probá de nuevo.' });
-    console.error('[chat] error:', e && e.message ? e.message : e);
-    res.status(502).json({ error: 'Error al conectar con el agente.' });
+    const causa = e && e.cause ? (e.cause.code || e.cause.message || '') : '';
+    console.error('[chat] error:', e && e.message ? e.message : e, causa);
+    const detalle = [e && e.message ? e.message : 'error', causa && !String(e.message || '').includes(causa) ? causa : ''].filter(Boolean).join(' · ');
+    res.status(502).json({ error: 'Error al conectar con el agente.', detalle: detalleSeguro(detalle) });
   }
 });
 
