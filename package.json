@@ -1,0 +1,19 @@
+{
+  "name": "canto-pro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Canto PRO - cuaderno de voz con historial en MongoDB",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "check": "node --check server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "mongodb": "^6.12.0"
+  }
+}

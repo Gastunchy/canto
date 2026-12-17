@@ -1,18 +1,17 @@
 .git
-Curso/*
-!Curso/*.pdf
+node_modules
+.env
+.env.*
 .release-assets
 .venv-audio
+material
 practica
-referencia
-descargas
-dj-test
-DJ-test
 ai-music-pipeline
 tools
 .opencode
-Informacion util
 *.wav
 *.mp3
 *.mp4
 *.docx
+Curso/*
+!Curso/*.pdf

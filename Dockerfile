@@ -1,6 +1,9 @@
-FROM nginx:1.27-alpine
-ENV PORT=8000
-COPY nginx.conf.template /etc/nginx/templates/default.conf.template
-COPY index.html /usr/share/nginx/html/index.html
-COPY Curso/*.pdf /usr/share/nginx/html/Curso/
+FROM node:20-alpine
+ENV NODE_ENV=production
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev
+COPY server.js index.html ./
+COPY Curso/*.pdf ./Curso/
 EXPOSE 8000
+CMD ["node", "server.js"]

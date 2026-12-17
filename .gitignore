@@ -3,20 +3,18 @@
 .release-assets/
 Curso/*
 !Curso/*.pdf
+node_modules/
+.env
+npm-debug.log*
 .venv-audio/
 practica/
-referencia/
-descargas/
-dj-test/
-DJ-test/
+material/
 ai-music-pipeline/
 tools/
 .opencode/
-Informacion util/
 *.wav
 *.mp3
 *.mp4
 *.docx
-GUIA_PRACTICA.wav
 MEMORIA.md
 AGENTS.md
