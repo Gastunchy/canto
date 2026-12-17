@@ -43,6 +43,12 @@ code{font-family:var(--mono);font-size:.88em;background:var(--paper-2);border:1p
 .main-nav a[aria-current]::after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;background:var(--accent);border-radius:2px}
 .masthead-right{margin-left:auto;display:flex;align-items:center;gap:10px;min-width:0}
 .pill{font-family:var(--mono);font-size:11.5px;color:var(--ink);border:1px solid var(--line-2);background:var(--surface);border-radius:999px;padding:6px 12px;white-space:nowrap;max-width:55vw;overflow:hidden;text-overflow:ellipsis}
+.auth-slot{display:flex;align-items:center;gap:8px;min-width:0;min-height:40px}
+.auth-user{display:inline-flex;align-items:center;gap:8px;padding:4px 6px 4px 4px;border:1px solid var(--line-2);border-radius:999px;background:var(--surface);max-width:240px}
+.auth-user img{width:28px;height:28px;border-radius:50%;object-fit:cover;flex:none;border:1px solid var(--line)}
+.auth-name{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.auth-out{font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;background:transparent;border:0;color:var(--ink-3);cursor:pointer;padding:4px 6px;border-radius:6px}
+.auth-out:hover{color:var(--accent-ink);background:var(--accent-soft)}
 
 /* page + hero */
 .page{max-width:var(--maxw);margin:0 auto;padding:0 24px 64px}
@@ -253,6 +259,14 @@ table.hist td:first-child{font-family:var(--mono);font-size:12px;color:var(--ink
 .page{padding-bottom:92px}
 .colophon{padding-bottom:92px}
 }
+@media(max-width:700px){
+.pill{display:none}
+.auth-name{display:none}
+.auth-user{padding:3px}
+}
+@media(max-width:420px){
+.masthead-inner{flex-wrap:wrap;min-height:auto;padding-top:8px;padding-bottom:8px;row-gap:4px}
+}
 @media(max-width:560px){
 .page{padding-left:16px;padding-right:16px}
 .masthead-inner{padding-left:16px;padding-right:16px}
@@ -274,6 +288,7 @@ h1{font-size:clamp(38px,11vw,52px)}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
 </style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Saltar al contenido</a>
@@ -288,16 +303,16 @@ h1{font-size:clamp(38px,11vw,52px)}
 <a href="#cursoS" data-route="cursoS">Curso</a>
 <a href="#evo" data-route="evo">Evolución</a>
 </nav>
-<div class="masthead-right"><span class="pill" id="pillRango">sin medición</span></div>
+<div class="masthead-right"><span class="pill" id="pillRango">sin medición</span><div class="auth-slot" id="authSlot"></div></div>
 </div>
 </header>
 <main class="page" id="main">
 <section class="view" id="inicio" data-view aria-labelledby="hero-title">
 <div class="hero">
 <div class="hero-copy">
-<p class="kicker">Cuaderno de voz · A4 440 · 100% local</p>
+<p class="kicker">Cuaderno de voz · A4 440 · local y nube opcional</p>
 <h1 id="hero-title" tabindex="-1">Tu voz, <span class="accent">medida</span> y entrenada.</h1>
-<p class="lede">Calibrá el silencio, medí tu rango real, practicá afinación y seguí tu evolución. Todo queda en este navegador: el audio no se sube y esto no es diagnóstico médico.</p>
+<p class="lede">Calibrá el silencio, medí tu rango real, practicá afinación y seguí tu evolución. El audio no se sube: sin sesión todo queda en este navegador y con Google tu historial se sincroniza. Esto no es diagnóstico médico.</p>
 <div class="hero-actions">
 <button class="btn btn-laton" id="btnEmpezar">Empezar test guiado</button>
 <button class="btn btn-sec" id="btnRutina">Iniciar rutina sugerida</button>
@@ -464,7 +479,7 @@ h1{font-size:clamp(38px,11vw,52px)}
 <input type="file" id="fileImport" accept=".json" hidden>
 <button class="btn btn-ghost" id="btnManual">Carga manual (demo)</button>
 </div>
-<p class="mic-state" id="syncEstado" role="status" aria-live="polite">Guardado local · conectando con MongoDB…</p>
+<p class="mic-state" id="syncEstado" role="status" aria-live="polite">Guardado local · iniciá sesión con Google para sincronizar…</p>
 </div>
 </section>
 </main>
@@ -479,7 +494,7 @@ h1{font-size:clamp(38px,11vw,52px)}
 </div>
 </dialog>
 <footer class="colophon">
-<span><strong>Canto PRO</strong> · Cuaderno de voz local. El audio no se sube.</span>
+<span><strong>Canto PRO</strong> · Cuaderno de voz. El audio no se sube.</span>
 <span class="mono">A4 440 Hz · No es diagnóstico médico</span>
 </footer>
 <nav class="tabbar" aria-label="Navegación rápida">
@@ -865,30 +880,92 @@ function uid(){try{if(window.crypto&&crypto.randomUUID)return crypto.randomUUID(
 function claveOrden(x){return x.creado_en||(((x.fecha_test||x.fecha||'1970-01-01')+'T00:00:00.000Z'));}
 function ordenar(a){a.sort((x,y)=>{const kx=claveOrden(x),ky=claveOrden(y);return kx<ky?-1:kx>ky?1:0;});return a;}
 function syncEstado(txt,ok){const el=$('syncEstado');if(!el)return;el.textContent=txt;el.style.color=ok===true?'var(--green)':ok===false?'var(--amber)':'';}
-function estadoSyncOK(){syncEstado('Sincronizado con MongoDB · '+cargar().length+' mediciones · '+cargarPrac().length+' prácticas',true);}
+function estadoSyncOK(){syncEstado('Sincronizado con MongoDB'+(usuario&&usuario.email?' ('+usuario.email+')':'')+' · '+cargar().length+' mediciones · '+cargarPrac().length+' prácticas',true);}
+function es401(e){return !!(e&&e.message==='HTTP 401');}
+let usuario=null,googleClientId=null,googleIntentos=0;
 async function apiReq(ruta,opts){
   const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),5000);
   try{
-    const r=await fetch(ruta,Object.assign({},opts||{},{headers:Object.assign({'Content-Type':'application/json'},(opts&&opts.headers)||{}),signal:ctrl.signal}));
+    const r=await fetch(ruta,Object.assign({credentials:'same-origin'},opts||{},{headers:Object.assign({'Content-Type':'application/json'},(opts&&opts.headers)||{}),signal:ctrl.signal}));
     if(!r.ok)throw new Error('HTTP '+r.status);
     return await r.json();
   }finally{clearTimeout(t);}
+}
+function pintarAuth(){
+  const slot=$('authSlot');if(!slot)return;
+  if(usuario){
+    slot.innerHTML='<span class="auth-user">'+(usuario.picture?'<img src="'+esc(usuario.picture)+'" alt="" referrerpolicy="no-referrer">':'')+'<span class="auth-name">'+esc(usuario.name||usuario.email||'')+'</span><button class="auth-out" id="btnSalir" type="button">Salir</button></span>';
+    const b=$('btnSalir');if(b)b.onclick=salirGoogle;
+  }else renderGoogle();
+}
+function renderGoogle(){
+  const slot=$('authSlot');if(!slot)return;
+  if(!googleClientId){slot.innerHTML='';return;}
+  if(!(window.google&&google.accounts&&google.accounts.id)){
+    if(googleIntentos++<40)setTimeout(renderGoogle,300);
+    return;
+  }
+  slot.innerHTML='';
+  try{
+    google.accounts.id.initialize({client_id:googleClientId,callback:onGoogleCredential,ux_mode:'popup',cancel_on_tap_outside:true});
+    google.accounts.id.renderButton(slot,{theme:'outline',size:'large',shape:'pill',text:'signin_with',locale:'es'});
+  }catch(e){}
+}
+async function onGoogleCredential(resp){
+  if(!resp||!resp.credential)return;
+  try{
+    const r=await apiReq('/api/auth/google',{method:'POST',body:JSON.stringify({credential:resp.credential})});
+    usuario=r.user||null;googleIntentos=0;pintarAuth();
+    await syncRemoto();
+  }catch(e){
+    syncEstado(e&&e.message==='HTTP 503'?'Google login no está configurado en el servidor.':'No se pudo iniciar sesión con Google.',false);
+  }
+}
+async function salirGoogle(){
+  try{await apiReq('/api/auth/logout',{method:'POST'});}catch(e){}
+  usuario=null;
+  try{if(window.google&&google.accounts&&google.accounts.id)google.accounts.id.disableAutoSelect();}catch(e){}
+  googleIntentos=0;pintarAuth();
+  await syncRemoto();
+}
+async function cargarAuth(){
+  try{
+    const cfg=await apiReq('/api/config');
+    googleClientId=cfg&&cfg.googleClientId||null;
+    const me=await apiReq('/api/auth/me');
+    usuario=me&&me.user||null;
+  }catch(e){usuario=null;}
+  pintarAuth();
+  await syncRemoto();
 }
 function guardar(m){
   const a=cargar();
   if(!m.id_cliente)m.id_cliente=uid();
   if(!m.creado_en)m.creado_en=new Date().toISOString();
   a.push(m);guardarLocalMed(a);renderHist();
-  apiReq('/api/mediciones',{method:'POST',body:JSON.stringify(m)}).then(estadoSyncOK).catch(()=>syncEstado('Sin conexión a MongoDB: medición guardada local ('+a.length+').',false));
+  if(!usuario){syncEstado('Guardado local ('+a.length+'). Iniciá sesión con Google para sincronizar.',null);return;}
+  apiReq('/api/mediciones',{method:'POST',body:JSON.stringify(m)}).then(estadoSyncOK).catch(e=>{
+    if(es401(e)){usuario=null;googleIntentos=0;pintarAuth();syncEstado('Sesión vencida: guardado local ('+a.length+'). Iniciá sesión con Google para sincronizar.',false);}
+    else syncEstado('Sin conexión a MongoDB: medición guardada local ('+a.length+').',false);
+  });
 }
 function guardarPrac(p){
   const a=cargarPrac();
   if(!p.id_cliente)p.id_cliente=uid();
   if(!p.creado_en)p.creado_en=new Date().toISOString();
   a.push(p);guardarLocalPrac(a);renderHistPrac();
-  apiReq('/api/practicas',{method:'POST',body:JSON.stringify(p)}).then(estadoSyncOK).catch(()=>syncEstado('Sin conexión a MongoDB: práctica guardada local ('+a.length+').',false));
+  if(!usuario){syncEstado('Guardado local ('+a.length+'). Iniciá sesión con Google para sincronizar.',null);return;}
+  apiReq('/api/practicas',{method:'POST',body:JSON.stringify(p)}).then(estadoSyncOK).catch(e=>{
+    if(es401(e)){usuario=null;googleIntentos=0;pintarAuth();syncEstado('Sesión vencida: guardado local ('+a.length+'). Iniciá sesión con Google para sincronizar.',false);}
+    else syncEstado('Sin conexión a MongoDB: práctica guardada local ('+a.length+').',false);
+  });
 }
 async function syncRemoto(){
+  if(!usuario){
+    renderHist();renderHistPrac();
+    syncEstado('Iniciá sesión con Google para sincronizar tu historial.',null);
+    return;
+  }
   try{
     const [rm,rp]=await Promise.all([apiReq('/api/mediciones'),apiReq('/api/practicas')]);
     const remMed=Array.isArray(rm.items)?rm.items:[],remPrac=Array.isArray(rp.items)?rp.items:[];
@@ -915,7 +992,8 @@ async function syncRemoto(){
     renderHist();renderHistPrac();estadoSyncOK();
   }catch(e){
     renderHist();renderHistPrac();
-    syncEstado('Sin conexión a MongoDB: historial guardado solo en este navegador.',false);
+    if(es401(e)){usuario=null;googleIntentos=0;pintarAuth();syncEstado('Sesión vencida: iniciá sesión con Google para sincronizar.',false);}
+    else syncEstado('Sin conexión a MongoDB: historial guardado solo en este navegador.',false);
   }
 }
 function renderHist(){
@@ -987,7 +1065,7 @@ $('btnEjemplo').onclick=playExample;
 $('btnPrac').onclick=startPract;
 $('btnPracStop').onclick=stopPract;
 document.querySelectorAll('#practica [data-sec]').forEach(b=>b.onclick=()=>{$('pracSecs').value=b.dataset.sec;});
-renderTargetSel();renderPiano();renderCurso();renderHist();renderHistPrac();drawPracChart();precargarPiano();syncRemoto();permiso();
+renderTargetSel();renderPiano();renderCurso();renderHist();renderHistPrac();drawPracChart();precargarPiano();cargarAuth();permiso();
 </script>
 <script>
 (function(){

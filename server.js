@@ -2,6 +2,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const envFile = path.join(__dirname, '.env');
 if (fs.existsSync(envFile)) {
@@ -16,6 +17,7 @@ if (fs.existsSync(envFile)) {
 
 const express = require('express');
 const { MongoClient } = require('mongodb');
+const { OAuth2Client } = require('google-auth-library');
 
 function env(nombre, defecto) {
   const raw = (process.env[nombre] || '').trim().replace(/^["']|["']$/g, '').trim();
@@ -27,6 +29,12 @@ const MONGODB_URI = env('MONGODB_URI', '');
 const MONGODB_DB = env('MONGODB_DB', 'canto_pro');
 const COL_MED = env('MONGODB_COLLECTION_MEDICIONES', 'mediciones');
 const COL_PRAC = env('MONGODB_COLLECTION_PRACTICAS', 'practicas');
+const COL_USR = env('MONGODB_COLLECTION_USUARIOS', 'usuarios');
+const COL_SES = env('MONGODB_COLLECTION_SESIONES', 'sesiones');
+const GOOGLE_CLIENT_ID = env('GOOGLE_CLIENT_ID', '');
+const ALLOWED_EMAILS = env('ALLOWED_EMAILS', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const COOKIE_SESION = 'canto_sesion';
+const SESION_DIAS = 30;
 const ROOT = __dirname;
 const CURSO_DIR = path.join(ROOT, 'Curso');
 const AUDIO_DIR = path.join(ROOT, 'audio', 'piano');
@@ -55,11 +63,17 @@ async function initMongo() {
     await client.connect();
     const d = client.db(MONGODB_DB);
     await d.command({ ping: 1 });
+    for (const col of [COL_MED, COL_PRAC]) {
+      try { await d.collection(col).dropIndex('uniq_id_cliente'); } catch (_) {}
+    }
     await Promise.all([
-      d.collection(COL_MED).createIndex({ id_cliente: 1 }, { unique: true, name: 'uniq_id_cliente' }),
+      d.collection(COL_MED).createIndex({ usuario_sub: 1, id_cliente: 1 }, { unique: true, name: 'uniq_usuario_id_cliente' }),
       d.collection(COL_MED).createIndex({ creado_en: 1 }, { name: 'creado_en_1' }),
-      d.collection(COL_PRAC).createIndex({ id_cliente: 1 }, { unique: true, name: 'uniq_id_cliente' }),
+      d.collection(COL_MED).createIndex({ usuario_sub: 1, creado_en: 1 }, { name: 'usuario_creado' }),
+      d.collection(COL_PRAC).createIndex({ usuario_sub: 1, id_cliente: 1 }, { unique: true, name: 'uniq_usuario_id_cliente' }),
       d.collection(COL_PRAC).createIndex({ creado_en: 1 }, { name: 'creado_en_1' }),
+      d.collection(COL_PRAC).createIndex({ usuario_sub: 1, creado_en: 1 }, { name: 'usuario_creado' }),
+      d.collection(COL_SES).createIndex({ expira_en: 1 }, { expireAfterSeconds: 0, name: 'ttl_expira_en' }),
     ]);
     db = d;
     ultimoError = '';
@@ -163,16 +177,144 @@ function requireDb(req, res, next) {
   next();
 }
 
+let googleAuth = null;
+function getGoogleAuth() {
+  if (!GOOGLE_CLIENT_ID) return null;
+  if (!googleAuth) googleAuth = new OAuth2Client(GOOGLE_CLIENT_ID);
+  return googleAuth;
+}
+
+function leerCookies(req) {
+  const out = {};
+  const raw = req.headers.cookie || '';
+  for (const parte of raw.split(';')) {
+    const i = parte.indexOf('=');
+    if (i < 1) continue;
+    const k = parte.slice(0, i).trim();
+    let v = parte.slice(i + 1).trim();
+    try { v = decodeURIComponent(v); } catch (_) {}
+    out[k] = v;
+  }
+  return out;
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+function usuarioPublico(u) {
+  return { id: u._id, email: u.email || '', name: u.name || '', picture: u.picture || '' };
+}
+
+async function usuarioDeSesion(req) {
+  if (!db) return null;
+  const token = leerCookies(req)[COOKIE_SESION];
+  if (!token || token.length > 200) return null;
+  const sesion = await db.collection(COL_SES).findOne({ _id: hashToken(token) });
+  if (!sesion) return null;
+  if (new Date(sesion.expira_en).getTime() <= Date.now()) {
+    await db.collection(COL_SES).deleteOne({ _id: sesion._id }).catch(() => {});
+    return null;
+  }
+  return db.collection(COL_USR).findOne({ _id: sesion.usuario_sub });
+}
+
+async function requireAuth(req, res, next) {
+  try {
+    const usuario = await usuarioDeSesion(req);
+    if (!usuario) return res.status(401).json({ error: 'Iniciá sesión con Google.' });
+    req.usuario = usuario;
+    next();
+  } catch (e) {
+    console.error('[auth] error de sesión:', e && e.message ? e.message : e);
+    res.status(500).json({ error: 'Error al validar la sesión.' });
+  }
+}
+
+function opcionesCookie(req) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: req.secure,
+    path: '/',
+  };
+}
+
 app.get('/api/health', (req, res) => {
   let mongoError = null;
   if (!db) mongoError = !MONGODB_URI ? 'no-configurada' : !ultimoError ? 'conectando' : clasificarError(ultimoError);
   res.json({ ok: true, mongo: !!db, db: db ? MONGODB_DB : null, mongoError });
 });
 
-app.get('/api/mediciones', rateLimit, requireDb, async (req, res) => {
+app.get('/api/config', rateLimit, (req, res) => {
+  res.json({ googleClientId: GOOGLE_CLIENT_ID || null });
+});
+
+app.get('/api/auth/me', rateLimit, async (req, res) => {
+  try {
+    const usuario = await usuarioDeSesion(req);
+    res.json({ user: usuario ? usuarioPublico(usuario) : null });
+  } catch (e) {
+    console.error('[auth] GET me:', e && e.message ? e.message : e);
+    res.json({ user: null });
+  }
+});
+
+app.post('/api/auth/google', rateLimit, requireDb, async (req, res) => {
+  const auth = getGoogleAuth();
+  if (!auth) return res.status(503).json({ error: 'Google OAuth no configurado.' });
+  const credential = texto(req.body && req.body.credential, 4096);
+  if (!credential) return res.status(400).json({ error: 'Credencial requerida.' });
+  try {
+    const ticket = await auth.verifyIdToken({ idToken: credential, audience: GOOGLE_CLIENT_ID });
+    const payload = ticket.getPayload();
+    if (!payload || !payload.sub || !payload.email) return res.status(401).json({ error: 'Token de Google inválido.' });
+    if (payload.email_verified === false) return res.status(403).json({ error: 'El email de Google no está verificado.' });
+    const email = String(payload.email).toLowerCase();
+    if (ALLOWED_EMAILS.length && !ALLOWED_EMAILS.includes(email)) {
+      return res.status(403).json({ error: 'Esta cuenta de Google no tiene acceso.' });
+    }
+    const now = new Date();
+    await db.collection(COL_USR).updateOne(
+      { _id: payload.sub },
+      {
+        $set: { email, name: String(payload.name || '').slice(0, 120), picture: String(payload.picture || '').slice(0, 500), ultimo_login: now },
+        $setOnInsert: { creado_en: now },
+      },
+      { upsert: true }
+    );
+    const token = crypto.randomBytes(32).toString('base64url');
+    const expira = new Date(Date.now() + SESION_DIAS * 24 * 60 * 60 * 1000);
+    await db.collection(COL_SES).insertOne({
+      _id: hashToken(token),
+      usuario_sub: payload.sub,
+      creado_en: now,
+      expira_en: expira,
+    });
+    const opciones = opcionesCookie(req);
+    res.cookie(COOKIE_SESION, token, { ...opciones, maxAge: SESION_DIAS * 24 * 60 * 60 * 1000 });
+    res.json({ ok: true, user: usuarioPublico({ _id: payload.sub, email, name: payload.name, picture: payload.picture }) });
+  } catch (e) {
+    console.error('[auth] verificación Google falló:', e && e.message ? e.message : e);
+    res.status(401).json({ error: 'No se pudo verificar la cuenta de Google.' });
+  }
+});
+
+app.post('/api/auth/logout', rateLimit, async (req, res) => {
+  try {
+    const token = leerCookies(req)[COOKIE_SESION];
+    if (token && db) await db.collection(COL_SES).deleteOne({ _id: hashToken(token) });
+  } catch (e) {
+    console.error('[auth] logout:', e && e.message ? e.message : e);
+  }
+  res.clearCookie(COOKIE_SESION, { ...opcionesCookie(req), maxAge: undefined });
+  res.json({ ok: true });
+});
+
+app.get('/api/mediciones', rateLimit, requireDb, requireAuth, async (req, res) => {
   try {
     const items = await db.collection(COL_MED)
-      .find({}, { projection: { _id: 0 } })
+      .find({ usuario_sub: req.usuario._id }, { projection: { _id: 0, usuario_sub: 0 } })
       .sort({ creado_en: 1 })
       .limit(5000)
       .toArray();
@@ -183,11 +325,11 @@ app.get('/api/mediciones', rateLimit, requireDb, async (req, res) => {
   }
 });
 
-app.post('/api/mediciones', rateLimit, requireDb, async (req, res) => {
+app.post('/api/mediciones', rateLimit, requireDb, requireAuth, async (req, res) => {
   const parsed = parseMedicion(req.body);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
   try {
-    await db.collection(COL_MED).insertOne({ ...parsed.doc });
+    await db.collection(COL_MED).insertOne({ ...parsed.doc, usuario_sub: req.usuario._id });
     res.status(201).json({ ok: true, item: parsed.doc });
   } catch (e) {
     if (e && e.code === 11000) return res.status(200).json({ ok: true, duplicado: true, item: parsed.doc });
@@ -196,10 +338,10 @@ app.post('/api/mediciones', rateLimit, requireDb, async (req, res) => {
   }
 });
 
-app.get('/api/practicas', rateLimit, requireDb, async (req, res) => {
+app.get('/api/practicas', rateLimit, requireDb, requireAuth, async (req, res) => {
   try {
     const items = await db.collection(COL_PRAC)
-      .find({}, { projection: { _id: 0 } })
+      .find({ usuario_sub: req.usuario._id }, { projection: { _id: 0, usuario_sub: 0 } })
       .sort({ creado_en: 1 })
       .limit(5000)
       .toArray();
@@ -210,11 +352,11 @@ app.get('/api/practicas', rateLimit, requireDb, async (req, res) => {
   }
 });
 
-app.post('/api/practicas', rateLimit, requireDb, async (req, res) => {
+app.post('/api/practicas', rateLimit, requireDb, requireAuth, async (req, res) => {
   const parsed = parsePractica(req.body);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
   try {
-    await db.collection(COL_PRAC).insertOne({ ...parsed.doc });
+    await db.collection(COL_PRAC).insertOne({ ...parsed.doc, usuario_sub: req.usuario._id });
     res.status(201).json({ ok: true, item: parsed.doc });
   } catch (e) {
     if (e && e.code === 11000) return res.status(200).json({ ok: true, duplicado: true, item: parsed.doc });

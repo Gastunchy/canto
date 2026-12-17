@@ -9,3 +9,7 @@ services:
         sync: false
       - key: MONGODB_DB
         value: canto_pro
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: ALLOWED_EMAILS
+        sync: false
